@@ -30,6 +30,8 @@ class AdminOrderDetailResource extends AdminOrderResource
             'zoho_payment_id' => $this->zoho_payment_id,
             'b2b_order_id' => $this->b2b_order_id,
             'handoff_status' => $this->handoff_status,
+            // 'unknown' = COD placed while Delhivery could not be checked; verify before approving.
+            'serviceability_status' => $this->serviceability_status,
             'shipping_address' => [
                 'name' => $this->shipping_name,
                 'phone' => $this->shipping_phone,

@@ -1,0 +1,28 @@
+{
+  "delivery_codes": [
+    {
+      "postal_code": {
+        "remarks": "",
+        "pin": 194103,
+        "country_code": "IN",
+        "state_code": "LA",
+        "cod": "Y",
+        "pre_paid": "Y",
+        "pickup": "Y",
+        "cash": "N",
+        "repl": "N",
+        "district": "Kargil",
+        "is_oda": "N",
+        "sort_code": "DEL/PRT",
+        "max_amount": 0.0,
+        "max_weight": 0.0,
+        "covid_zone": "G",
+        "inc": "Kargil_Poyen_DPP (Ladakh)",
+        "city": "Kargil",
+        "sun_tat": true,
+        "protect_blacklist": false,
+        "srv_wt_th": 10000.0
+      }
+    }
+  ]
+}

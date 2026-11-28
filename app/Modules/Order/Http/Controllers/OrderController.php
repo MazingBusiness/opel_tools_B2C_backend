@@ -12,6 +12,8 @@ use App\Modules\Order\Http\Resources\OrderTrackResource;
 use App\Modules\Order\Models\Order;
 use App\Modules\Order\Services\ZohoPaymentService;
 use App\Modules\Order\Support\OrderTimeline;
+use App\Modules\Shipping\Services\PincodeServiceability;
+use App\Modules\Shipping\Support\Serviceability;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -26,9 +28,7 @@ class OrderController extends Controller
     // Shipping is free until a delivery partner is chosen (decided 2026-11-22).
     private const SHIPPING_FEE = 0.0;
 
-    public function __construct(private ZohoPaymentService $zoho)
-    {
-    }
+    public function __construct(private ZohoPaymentService $zoho) {}
 
     public function index(Request $request): AnonymousResourceCollection
     {
@@ -59,7 +59,35 @@ class OrderController extends Controller
         return new OrderTrackResource($order);
     }
 
-    public function store(StoreOrderRequest $request): JsonResponse
+    /**
+     * Server-side delivery gate. Unknown (Delhivery down) lets COD through, flagged
+     * for admin approval, but blocks online payment so nobody is charged for an
+     * address we may not reach.
+     *
+     * @return array{message: string, reason: string}|null
+     */
+    private static function serviceabilityRejection(Serviceability $check, bool $isCod): ?array
+    {
+        if ($check->isUnknown()) {
+            return $isCod ? null : [
+                'message' => "We couldn't confirm delivery to this pincode right now. Please try again in a few minutes, or choose cash on delivery.",
+                'reason' => 'serviceability_unavailable',
+            ];
+        }
+        if (! $check->isServiceable()) {
+            return ['message' => "Sorry, we don't deliver to pincode {$check->pincode} yet.", 'reason' => 'pincode_not_serviceable'];
+        }
+        if ($isCod && ! $check->cod) {
+            return ['message' => "Cash on delivery isn't available for pincode {$check->pincode}. Please pay online.", 'reason' => 'cod_not_available'];
+        }
+        if (! $isCod && ! $check->prepaid) {
+            return ['message' => "Online payment isn't available for pincode {$check->pincode}. Please choose cash on delivery.", 'reason' => 'prepaid_not_available'];
+        }
+
+        return null;
+    }
+
+    public function store(StoreOrderRequest $request, PincodeServiceability $serviceability): JsonResponse
     {
         $user = $request->user();
         $address = Address::query()
@@ -73,8 +101,14 @@ class OrderController extends Controller
         }
         $isCod = $paymentMethod === 'cod';
 
+        $check = $serviceability->check((string) $address->pincode);
+        $rejection = self::serviceabilityRejection($check, $isCod);
+        if ($rejection !== null) {
+            return response()->json($rejection, 422);
+        }
+
         try {
-            $order = DB::transaction(function () use ($user, $address, $paymentMethod, $isCod) {
+            $order = DB::transaction(function () use ($user, $address, $isCod, $check) {
                 $cartItems = CartItem::query()
                     ->where('user_id', $user->id)
                     ->with(['product', 'variant'])
@@ -138,6 +172,7 @@ class OrderController extends Controller
                         'shipping_city' => $address->city,
                         'shipping_state' => $address->state,
                         'shipping_pincode' => $address->pincode,
+                        'serviceability_status' => $check->status,
                         'item_count' => $itemCount,
                         'subtotal' => $subtotal,
                         'shipping_fee' => $shipping,
@@ -161,6 +196,7 @@ class OrderController extends Controller
                         'shipping_city' => $address->city,
                         'shipping_state' => $address->state,
                         'shipping_pincode' => $address->pincode,
+                        'serviceability_status' => $check->status,
                         'item_count' => $itemCount,
                         'subtotal' => $subtotal,
                         'shipping_fee' => $shipping,

@@ -1,0 +1,28 @@
+{
+  "delivery_codes": [
+    {
+      "postal_code": {
+        "remarks": "",
+        "pin": 110017,
+        "country_code": "IN",
+        "state_code": "DL",
+        "cod": "Y",
+        "pre_paid": "Y",
+        "pickup": "Y",
+        "cash": "Y",
+        "repl": "Y",
+        "district": "South Delhi",
+        "is_oda": "N",
+        "sort_code": "DEL/KIS",
+        "max_amount": 0.0,
+        "max_weight": 0.0,
+        "covid_zone": null,
+        "inc": "Delhi_Airport_GW (Delhi)",
+        "city": "Delhi",
+        "sun_tat": true,
+        "protect_blacklist": false,
+        "srv_wt_th": 10000.0
+      }
+    }
+  ]
+}

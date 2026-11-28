@@ -35,6 +35,13 @@ return [
         ],
     ],
 
+    'delhivery' => [
+        'token' => env('DELHIVERY_API_TOKEN'),
+        // Staging and live hosts use different tokens.
+        'base_url' => env('DELHIVERY_BASE_URL', 'https://track.delhivery.com'),
+        'timeout' => (int) env('DELHIVERY_TIMEOUT', 5),
+    ],
+
     'smsalert' => [
         // Off until an SMS provider is live: no "Resend by SMS", no SMS fallback.
         'enabled' => (bool) env('SMS_OTP_ENABLED', false),

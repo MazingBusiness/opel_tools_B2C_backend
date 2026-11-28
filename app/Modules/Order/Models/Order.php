@@ -24,6 +24,7 @@ class Order extends Model
         'shipping_city',
         'shipping_state',
         'shipping_pincode',
+        'serviceability_status',
         'item_count',
         'subtotal',
         'shipping_fee',

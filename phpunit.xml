@@ -29,6 +29,8 @@
         <env name="MAIL_MAILER" value="array"/>
         <env name="QUEUE_CONNECTION" value="sync"/>
         <env name="SMS_OTP_ENABLED" value="true"/>
+        <env name="DELHIVERY_API_TOKEN" value="test-dlv-token"/>
+        <env name="DELHIVERY_BASE_URL" value="https://dlv.test"/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>

@@ -8,6 +8,7 @@ use App\Modules\Catalog\Providers\CatalogServiceProvider;
 use App\Modules\Fulfilment\Providers\FulfilmentServiceProvider;
 use App\Modules\Order\Providers\OrderServiceProvider;
 use App\Modules\Seo\Providers\SeoServiceProvider;
+use App\Modules\Shipping\Providers\ShippingServiceProvider;
 use App\Modules\Wishlist\Providers\WishlistServiceProvider;
 use App\Providers\AppServiceProvider;
 
@@ -22,4 +23,5 @@ return [
     AdminServiceProvider::class,
     SeoServiceProvider::class,
     FulfilmentServiceProvider::class,
+    ShippingServiceProvider::class,
 ];
