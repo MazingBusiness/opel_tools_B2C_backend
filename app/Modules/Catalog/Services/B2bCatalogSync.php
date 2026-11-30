@@ -172,6 +172,7 @@ class B2bCatalogSync
         // MRP 0 or below is stored but never sold (no ₹0 checkout or invoice).
         $sellable = (float) $mrp > 0;
         $warrantyMonths = self::warrantyMonths($item);
+        $tax = self::taxValue($item);
 
         $existing = DB::table('product_variants')->where('part_no', $partNo)->first();
         if ($existing) {
@@ -188,6 +189,7 @@ class B2bCatalogSync
                 'tags' => $tags,
                 'published' => $sellable,
                 'warranty_months' => $warrantyMonths,
+                'tax' => $tax,
                 'synced_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -235,6 +237,7 @@ class B2bCatalogSync
             'min_qty' => 1,
             'piece_per_carton' => 1,
             'warranty_months' => $warrantyMonths,
+            'tax' => $tax,
             'synced_at' => $now,
             'created_at' => $now,
             'updated_at' => $now,
@@ -478,6 +481,22 @@ class B2bCatalogSync
         }
 
         return $qtyByCode;
+    }
+
+    /**
+     * Store the API tax value as-is when numeric; otherwise null.
+     * No GST slab validation — Zoho punching will handle that later.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    public static function taxValue(array $item): ?string
+    {
+        $tax = $item['tax'] ?? null;
+        if ((! is_int($tax) && ! is_float($tax) && ! is_string($tax)) || ! is_numeric($tax)) {
+            return null;
+        }
+
+        return number_format((float) $tax, 2, '.', '');
     }
 
     /** @param  array<string, mixed>  $item */

@@ -26,7 +26,7 @@ class AdminCatalogIndexRequest extends FormRequest
     {
         return [
             'q' => ['sometimes', 'nullable', 'string', 'max:100'],
-            'filter' => ['sometimes', 'nullable', Rule::in(['overridden', 'hidden'])],
+            'filter' => ['sometimes', 'nullable', Rule::in(['overridden', 'hidden', 'no_image'])],
             'group_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'category_id' => ['sometimes', 'nullable', 'integer', 'min:1'],
             'parent_id' => ['sometimes', 'nullable', 'integer', 'min:1'],

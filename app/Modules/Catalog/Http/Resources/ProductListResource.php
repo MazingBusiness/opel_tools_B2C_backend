@@ -37,6 +37,7 @@ class ProductListResource extends JsonResource
             'unit_price' => $variant?->unit_price,
             'list_price' => $variant?->list_price,
             'mrp' => $variant?->mrp,
+            'comparison_price' => $variant?->comparisonPrice(),
             'current_stock' => $variant?->current_stock,
             'matched_variant_id' => $this->matched_variant_id,
         ];

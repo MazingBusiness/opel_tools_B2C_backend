@@ -243,6 +243,9 @@ class CatalogTest extends TestCase
         $this->assertNull($withoutImage->thumbnail_img);
         $this->assertNull($withoutImage->photos);
         $this->assertSame('MZ14890', $withoutImage->defaultVariant->part_no);
+        $this->assertTrue((bool) $withoutImage->b2bValue('published'));
+        $this->assertFalse($withoutImage->hasUsableImage());
+        $this->assertFalse($withoutImage->published);
 
         $amber = ProductVariant::query()->where('part_no', 'MZ07868')->first();
         $this->assertSame(113, $amber->current_stock);
@@ -250,6 +253,44 @@ class CatalogTest extends TestCase
 
         $this->getJson('/api/v1/products?per_page=50')
             ->assertOk()
-            ->assertJsonPath('meta.total', 45);
+            ->assertJsonPath('meta.total', 44);
+        $this->getJson('/api/v1/products/'.$withoutImage->id)->assertNotFound();
+        $this->getJson('/api/v1/products/'.$withoutImage->slug)->assertNotFound();
+    }
+
+    public function test_products_without_usable_images_are_hidden_from_the_storefront(): void
+    {
+        $withThumb = Product::factory()->create(['name' => 'Has Thumb', 'slug' => 'has-thumb']);
+        $photosOnly = Product::factory()->create([
+            'name' => 'Photos Only',
+            'slug' => 'photos-only',
+            'thumbnail_img' => null,
+            'photos' => ['https://cdn.example.com/photo.jpg'],
+        ]);
+        $none = Product::factory()->withoutImage()->create(['name' => 'No Image', 'slug' => 'no-image']);
+        $empty = Product::factory()->create([
+            'name' => 'Empty Image',
+            'slug' => 'empty-image',
+            'thumbnail_img' => '',
+            'photos' => [],
+        ]);
+
+        $ids = collect($this->getJson('/api/v1/products?per_page=50')->assertOk()->json('data'))->pluck('id')->all();
+        $this->assertEqualsCanonicalizing([$withThumb->id, $photosOnly->id], $ids);
+
+        $this->getJson('/api/v1/products/'.$none->id)->assertNotFound();
+        $this->getJson('/api/v1/products/'.$none->slug)->assertNotFound();
+        $this->getJson('/api/v1/products/'.$empty->id)->assertNotFound();
+        $this->getJson('/api/v1/products/'.$photosOnly->id)->assertOk();
+
+        $none->refresh();
+        $this->assertTrue((bool) $none->b2bValue('published'));
+        $this->assertFalse($none->published);
+        $this->assertFalse($none->hasUsableImage());
+        $this->assertGreaterThan(0, $none->defaultVariant->current_stock);
+
+        $this->getJson('/api/v1/seo?path='.urlencode('/products/'.$none->id))
+            ->assertNotFound()
+            ->assertJsonPath('robots', fn ($r) => str_contains((string) $r, 'noindex'));
     }
 }

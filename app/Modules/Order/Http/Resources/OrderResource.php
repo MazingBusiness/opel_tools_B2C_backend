@@ -2,11 +2,13 @@
 
 namespace App\Modules\Order\Http\Resources;
 
+use App\Modules\Order\Models\Order;
 use App\Modules\Order\Support\OrderTimeline;
+use App\Modules\Shipping\Support\ShipmentPresenter;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Modules\Order\Models\Order */
+/** @mixin Order */
 class OrderResource extends JsonResource
 {
     /**
@@ -64,6 +66,10 @@ class OrderResource extends JsonResource
                 'line_total' => (float) $item->line_total,
                 'href' => '/products/'.$item->product_id,
             ])),
+            'shipments' => $this->when(
+                $this->relationLoaded('trackingShipments'),
+                fn () => $this->trackingShipments->map(fn ($s) => ShipmentPresenter::owner($s))->values()->all(),
+            ),
             'created_at' => $this->created_at?->toIso8601String(),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ];

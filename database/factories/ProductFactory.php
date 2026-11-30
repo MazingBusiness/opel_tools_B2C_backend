@@ -70,6 +70,14 @@ class ProductFactory extends Factory
         });
     }
 
+    public function withoutImage(): static
+    {
+        return $this->state(fn (array $attributes) => [
+            'thumbnail_img' => null,
+            'photos' => null,
+        ]);
+    }
+
     public function unpublished(): static
     {
         return $this->state(fn (array $attributes) => [

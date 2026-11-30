@@ -14,6 +14,7 @@ Route::middleware(['auth:sanctum', 'admin', 'admin.module:fulfilment'])->prefix(
     Route::post('/shipments/{id}/check', [AdminShipmentController::class, 'check'])->whereNumber('id')->middleware('throttle:20,1');
     Route::post('/shipments/{id}/cancel', [AdminShipmentController::class, 'cancel'])->whereNumber('id')->middleware('throttle:10,1');
     Route::get('/shipments/{id}/label', [AdminShipmentController::class, 'label'])->whereNumber('id')->middleware('throttle:30,1');
+    Route::post('/shipments/{id}/refresh-tracking', [AdminShipmentController::class, 'refreshTracking'])->whereNumber('id')->middleware('throttle:20,1');
     Route::get('/pickup-requests', [AdminShipmentController::class, 'pickups']);
     Route::post('/pickup-requests', [AdminShipmentController::class, 'requestPickup'])->middleware('throttle:10,1');
 });

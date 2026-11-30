@@ -12,11 +12,13 @@ use App\Modules\Auth\Models\User;
 use App\Modules\Fulfilment\Services\OrderAllocator;
 use App\Modules\Order\Models\Order;
 use App\Modules\Order\Support\OrderTimeline;
+use App\Modules\Shipping\Models\Shipment;
 use App\Modules\Shipping\Services\PincodeServiceability;
 use App\Modules\Shipping\Support\Serviceability;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -103,38 +105,47 @@ class AdminOrderController extends Controller
 
     public function updateFulfilment(UpdateAdminOrderFulfilmentRequest $request, string $number): JsonResponse
     {
-        $order = $this->findOrder($number);
         $target = (string) $request->validated('status');
-        $current = (string) $order->status;
 
-        if (! array_key_exists($current, self::FULFILMENT_NEXT)) {
-            abort(
-                Response::HTTP_UNPROCESSABLE_ENTITY,
-                'Fulfilment can only advance orders that are processing or shipped.',
-            );
-        }
+        $order = DB::transaction(function () use ($number, $target) {
+            $order = Order::query()->where('number', $number)->lockForUpdate()->first();
+            if ($order === null) {
+                abort(Response::HTTP_NOT_FOUND, 'Order not found.');
+            }
+            $current = (string) $order->status;
 
-        // Until dispatch (challans) is built, shipping must not strand open sub-orders.
-        if ($current === 'processing' && ($reason = OrderAllocator::dispatchBlockedReason($order))) {
-            abort(Response::HTTP_UNPROCESSABLE_ENTITY, $reason);
-        }
+            if (! array_key_exists($current, self::FULFILMENT_NEXT)) {
+                abort(
+                    Response::HTTP_UNPROCESSABLE_ENTITY,
+                    'Fulfilment can only advance orders that are processing or shipped.',
+                );
+            }
 
-        $allowed = self::FULFILMENT_NEXT[$current];
-        if ($target !== $allowed) {
-            abort(
-                Response::HTTP_UNPROCESSABLE_ENTITY,
-                "Next fulfilment status from {$current} must be {$allowed}.",
-            );
-        }
+            // Manual mark shipped still requires every line to be challaned.
+            if ($current === 'processing' && ($reason = OrderAllocator::dispatchBlockedReason($order))) {
+                abort(Response::HTTP_UNPROCESSABLE_ENTITY, $reason);
+            }
 
-        $order->update([
-            'status' => $target,
-            'timeline' => OrderTimeline::forStatus(
-                $target,
-                $order->created_at,
-                is_array($order->timeline) ? $order->timeline : null,
-            ),
-        ]);
+            $allowed = self::FULFILMENT_NEXT[$current];
+            if ($target !== $allowed) {
+                abort(
+                    Response::HTTP_UNPROCESSABLE_ENTITY,
+                    "Next fulfilment status from {$current} must be {$allowed}.",
+                );
+            }
+
+            $order->update([
+                'status' => $target,
+                'timeline' => OrderTimeline::forStatus(
+                    $target,
+                    $order->created_at,
+                    is_array($order->timeline) ? $order->timeline : null,
+                    'manual',
+                ),
+            ]);
+
+            return $order;
+        });
 
         return $this->orderPayload($order);
     }
@@ -246,6 +257,7 @@ class AdminOrderController extends Controller
     private function orderPayload(Order $order): JsonResponse
     {
         $order = $order->fresh(['items', 'user']);
+        Shipment::attachToOrders(collect([$order]), withEvents: true);
 
         return response()->json([
             'ok' => true,

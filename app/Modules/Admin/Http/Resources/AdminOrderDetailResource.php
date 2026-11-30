@@ -4,6 +4,7 @@ namespace App\Modules\Admin\Http\Resources;
 
 use App\Modules\Order\Models\Order;
 use App\Modules\Order\Support\OrderTimeline;
+use App\Modules\Shipping\Support\ShipmentPresenter;
 use Illuminate\Http\Request;
 
 /**
@@ -59,6 +60,10 @@ class AdminOrderDetailResource extends AdminOrderResource
                 'email' => $this->user->email,
                 'phone' => $this->user->phone,
             ]),
+            'shipments' => $this->when(
+                $this->relationLoaded('trackingShipments'),
+                fn () => $this->trackingShipments->map(fn ($s) => ShipmentPresenter::admin($s))->values()->all(),
+            ),
             'updated_at' => $this->updated_at?->toIso8601String(),
         ]);
     }

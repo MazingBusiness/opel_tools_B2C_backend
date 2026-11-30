@@ -66,6 +66,7 @@ class WishlistItemResource extends JsonResource
                 'unit_price' => $variant?->unit_price,
                 'list_price' => $variant?->list_price,
                 'mrp' => $variant?->mrp,
+                'comparison_price' => $variant?->comparisonPrice(),
                 'current_stock' => $variant?->current_stock,
             ] : null,
         ];

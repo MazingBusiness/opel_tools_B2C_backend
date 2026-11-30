@@ -72,7 +72,7 @@ class ShipmentService
 
         // Only settle a row that is still pending: a concurrent check may have moved it already.
         Shipment::query()->whereKey($shipment->id)->where('status', Shipment::PENDING)->update(match ($result['outcome']) {
-            'created' => ['status' => Shipment::CREATED, 'waybill' => $result['waybill'], 'error' => null],
+            'created' => ['status' => Shipment::CREATED, 'waybill' => $result['waybill'], 'error' => null, 'tracking_status' => Shipment::TRACK_BOOKED],
             'rejected' => ['status' => Shipment::FAILED, 'active_invoice_id' => null, 'error' => $result['error']],
             default => ['status' => Shipment::NEEDS_CHECK, 'error' => $result['error']],
         });
@@ -93,7 +93,12 @@ class ShipmentService
         }
 
         if ($found['found'] && ! $found['cancelled']) {
-            $shipment->forceFill(['status' => Shipment::CREATED, 'waybill' => $found['waybill'], 'error' => null])->save();
+            $shipment->forceFill([
+                'status' => Shipment::CREATED,
+                'waybill' => $found['waybill'],
+                'error' => null,
+                'tracking_status' => $shipment->tracking_status ?: Shipment::TRACK_BOOKED,
+            ])->save();
         } elseif ($found['found']) {
             $shipment->release(Shipment::CANCELLED, 'Delhivery shows this shipment as cancelled.', ['waybill' => $found['waybill']]);
         } elseif ($shipment->created_at->gt(now()->subMinutes(self::NOT_FOUND_TRUSTED_AFTER_MINUTES))) {
@@ -110,6 +115,9 @@ class ShipmentService
     {
         if ($shipment->status !== Shipment::CREATED || $shipment->waybill === null) {
             abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'Only a booked shipment can be cancelled.');
+        }
+        if (($shipment->tracking_status ?? Shipment::TRACK_BOOKED) !== Shipment::TRACK_BOOKED) {
+            abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'This shipment has already been picked up and can no longer be cancelled here.');
         }
 
         $result = $this->delhivery->cancelShipment($shipment->waybill);

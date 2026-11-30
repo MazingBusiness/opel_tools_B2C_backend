@@ -28,7 +28,7 @@ class SubOrderService
     public function createChallan(int $subOrderId, int $expectedVersion, array $qtyByItem, ?int $adminId): Challan
     {
         $challan = DB::transaction(function () use ($subOrderId, $expectedVersion, $qtyByItem, $adminId) {
-            [$order, $sub, $items] = $this->lock($subOrderId, $expectedVersion);
+            [$order, $sub, $items] = $this->lock($subOrderId, $expectedVersion, allowShipped: true);
 
             $lines = $this->pickLines($items, $qtyByItem, 'challan');
             $challan = Challan::query()->create([
@@ -91,14 +91,15 @@ class SubOrderService
     }
 
     /** @return array{0: Order, 1: SubOrder, 2: Collection<int, SubOrderItem>} */
-    private function lock(int $subOrderId, int $expectedVersion): array
+    private function lock(int $subOrderId, int $expectedVersion, bool $allowShipped = false): array
     {
         $orderId = SubOrder::query()->whereKey($subOrderId)->value('order_id')
             ?? abort(Response::HTTP_NOT_FOUND, 'Sub-order not found.');
         $order = Order::query()->whereKey($orderId)->lockForUpdate()->firstOrFail();
         $sub = SubOrder::query()->whereKey($subOrderId)->lockForUpdate()->firstOrFail();
 
-        if ($order->status !== 'processing') {
+        $allowed = $allowShipped ? ['processing', 'shipped'] : ['processing'];
+        if (! in_array($order->status, $allowed, true)) {
             abort(Response::HTTP_UNPROCESSABLE_ENTITY, "Order is {$order->status}; sub-orders can no longer change.");
         }
         if ($sub->version !== $expectedVersion) {

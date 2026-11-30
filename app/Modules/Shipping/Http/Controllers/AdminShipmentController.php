@@ -12,6 +12,8 @@ use App\Modules\Shipping\Models\PickupRequest;
 use App\Modules\Shipping\Models\Shipment;
 use App\Modules\Shipping\Services\DelhiveryClient;
 use App\Modules\Shipping\Services\ShipmentService;
+use App\Modules\Shipping\Services\ShipmentTrackingService;
+use App\Modules\Shipping\Support\ShipmentPresenter;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -26,7 +28,7 @@ class AdminShipmentController extends Controller
         $branch = Branches::all()[$invoice->branch] ?? [];
 
         return response()->json([
-            'data' => Shipment::query()->where('invoice_id', $invoice->id)->with(['creator:id,name', 'canceller:id,name'])
+            'data' => Shipment::query()->where('invoice_id', $invoice->id)->with(['creator:id,name', 'canceller:id,name', 'events'])
                 ->orderByDesc('id')->get()->map(fn (Shipment $s) => $this->present($s))->values(),
             'ready' => ! ($branch['pincode_placeholder'] ?? true) && trim((string) ($branch['delhivery_pickup'] ?? '')) !== '',
         ]);
@@ -64,6 +66,13 @@ class AdminShipmentController extends Controller
         }
 
         return response()->json(['data' => ['url' => $url]]);
+    }
+
+    public function refreshTracking(Request $request, int $id, ShipmentTrackingService $tracking): JsonResponse
+    {
+        $shipment = $tracking->refresh($this->shipment($request, $id));
+
+        return response()->json(['data' => $this->present($shipment)]);
     }
 
     public function pickups(Request $request): JsonResponse
@@ -136,24 +145,6 @@ class AdminShipmentController extends Controller
     /** @return array<string, mixed> */
     private function present(Shipment $s): array
     {
-        return [
-            'id' => $s->id,
-            'invoice_id' => $s->invoice_id,
-            'status' => $s->status,
-            'reference' => $s->reference,
-            'waybill' => $s->waybill,
-            'payment_mode' => $s->payment_mode,
-            'cod_amount' => (float) $s->cod_amount,
-            'total_amount' => (float) $s->total_amount,
-            'mode' => $s->mode,
-            'weight_grams' => $s->weight_grams,
-            'box' => $s->length_cm ? ['length_cm' => $s->length_cm, 'breadth_cm' => $s->breadth_cm, 'height_cm' => $s->height_cm] : null,
-            'pickup_location' => $s->pickup_location,
-            'error' => $s->error,
-            'created_by' => $s->creator?->name,
-            'created_at' => $s->created_at?->toIso8601String(),
-            'cancelled_by' => $s->canceller?->name,
-            'cancelled_at' => $s->cancelled_at?->toIso8601String(),
-        ];
+        return ShipmentPresenter::admin($s);
     }
 }

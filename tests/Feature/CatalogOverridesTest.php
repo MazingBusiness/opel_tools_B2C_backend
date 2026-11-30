@@ -405,6 +405,52 @@ class CatalogOverridesTest extends TestCase
         $this->asAdmin()->getJson('/api/v1/admin/catalog/products/999999')->assertNotFound();
     }
 
+    public function test_image_override_and_no_image_filter(): void
+    {
+        $bare = Product::factory()->withoutImage()->create([
+            'name' => 'Bare',
+            'group_id' => $this->group->id,
+            'category_id' => $this->category->id,
+        ]);
+        $stock = $bare->defaultVariant->current_stock;
+
+        $this->getJson('/api/v1/products/'.$bare->id)->assertNotFound();
+        $this->asAdmin()->getJson('/api/v1/admin/catalog/products')->assertOk()->assertJsonPath('meta.total', 2);
+        $this->asAdmin()->getJson('/api/v1/admin/catalog/products?filter=no_image')->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.id', $bare->id)
+            ->assertJsonPath('data.0.missing_image', true)
+            ->assertJsonPath('data.0.public', false)
+            ->assertJsonPath('data.0.b2b_published', true);
+
+        $this->save('products', $bare->id, ['thumbnail_img' => 'https://cdn.example.com/over.jpg'])->assertOk();
+        $this->getJson('/api/v1/products/'.$bare->id)->assertOk();
+        $this->asAdmin()->getJson('/api/v1/admin/catalog/products?filter=no_image')->assertOk()->assertJsonCount(0, 'data');
+
+        $this->save('products', $bare->id, ['thumbnail_img' => '', 'photos' => []])->assertOk();
+        $this->getJson('/api/v1/products/'.$bare->id)->assertNotFound();
+        $bare->refresh();
+        $this->assertSame($stock, $bare->defaultVariant->current_stock);
+        $this->assertTrue((bool) $bare->b2bValue('published'));
+    }
+
+    public function test_image_less_product_in_cart_and_wishlist_is_unavailable(): void
+    {
+        $this->shopper();
+        $this->postJson('/api/v1/cart/items', ['product_id' => $this->product->id, 'qty' => 1])->assertCreated();
+        $this->postJson('/api/v1/wishlist', ['product_id' => $this->product->id])->assertCreated();
+
+        $this->product->update(['thumbnail_img' => null, 'photos' => null]);
+
+        $this->shopper();
+        $this->getJson('/api/v1/cart')->assertOk()->assertJsonPath('data.0.available', false);
+        $this->getJson('/api/v1/wishlist')->assertOk()->assertJsonPath('data.0.available', false);
+        $this->postJson('/api/v1/orders', ['address_id' => $this->address()->id, 'payment_method' => 'cod'])
+            ->assertUnprocessable();
+        $this->postJson('/api/v1/cart/items', ['product_id' => $this->product->id, 'qty' => 1])
+            ->assertUnprocessable();
+    }
+
     // ---- helpers ------------------------------------------------------------
 
     private function shopper(): User

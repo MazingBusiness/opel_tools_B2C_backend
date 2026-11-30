@@ -12,6 +12,7 @@ use App\Modules\Catalog\Models\ProductVariant;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 class CartController extends Controller
@@ -247,7 +248,7 @@ class CartController extends Controller
     }
 
     /**
-     * @param  \Illuminate\Support\Collection<int, CartItem>  $items
+     * @param  Collection<int, CartItem>  $items
      * @return array<string, float|int>
      */
     private function totalsMeta($items): array
@@ -271,12 +272,15 @@ class CartController extends Controller
             }
 
             $unit = $variant->effectiveUnitPrice();
-            $mrp = (float) ($variant->mrp ?? $variant->list_price ?? $variant->unit_price);
+            $comparison = $variant->comparisonPrice();
+            $displayOriginal = $comparison !== null
+                ? (float) $comparison
+                : (float) ($variant->mrp ?? $variant->list_price ?? $variant->unit_price);
 
             $lineCount++;
             $itemCount += $qty;
             $subtotal += $unit * $qty;
-            $originalTotal += $mrp * $qty;
+            $originalTotal += $displayOriginal * $qty;
         }
 
         return [

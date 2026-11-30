@@ -84,6 +84,8 @@ class AdminCatalogController extends Controller
         $columns = array_keys(CatalogOverrideService::FIELDS[$entity]);
         if ($filter === 'hidden') {
             $query->whereHas('catalogOverride', fn (Builder $o) => $o->where('hidden', true));
+        } elseif ($filter === 'no_image' && $entity === 'products') {
+            $query->withoutUsableImage();
         } elseif ($filter === 'overridden') {
             $anyNotNull = function (array $cols): \Closure {
                 return function (Builder $o) use ($cols): void {
@@ -278,6 +280,7 @@ class AdminCatalogController extends Controller
             'thumbnail_img' => $p->thumbnail_img,
             'public' => (bool) $p->published && (bool) $p->approved,
             'b2b_published' => (bool) $p->b2bValue('published') && (bool) $p->approved,
+            'missing_image' => ! $p->hasUsableImage(),
             'hidden_by_category' => ! $p->isHiddenByOverride() && $p->hiddenOnStorefront(),
             'group' => $p->categoryGroup ? ['id' => (int) $p->categoryGroup->id, 'name' => $p->categoryGroup->name] : null,
             'category' => $p->category ? ['id' => (int) $p->category->id, 'name' => $p->category->name] : null,

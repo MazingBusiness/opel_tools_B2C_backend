@@ -12,6 +12,7 @@ use App\Modules\Order\Http\Resources\OrderTrackResource;
 use App\Modules\Order\Models\Order;
 use App\Modules\Order\Services\ZohoPaymentService;
 use App\Modules\Order\Support\OrderTimeline;
+use App\Modules\Shipping\Models\Shipment;
 use App\Modules\Shipping\Services\PincodeServiceability;
 use App\Modules\Shipping\Support\Serviceability;
 use Illuminate\Http\JsonResponse;
@@ -37,13 +38,17 @@ class OrderController extends Controller
             ->with('items')
             ->orderByDesc('id')
             ->paginate(20);
+        Shipment::attachToOrders($orders->getCollection(), withEvents: true);
 
         return OrderResource::collection($orders);
     }
 
     public function show(Request $request, string $order): OrderResource
     {
-        return new OrderResource($this->findOwnedOrder($request, $order));
+        $model = $this->findOwnedOrder($request, $order);
+        Shipment::attachToOrders(collect([$model]), withEvents: true);
+
+        return new OrderResource($model);
     }
 
     /**
@@ -55,6 +60,7 @@ class OrderController extends Controller
             ->with('items')
             ->where('number', $number)
             ->firstOrFail();
+        Shipment::attachToOrders(collect([$order]), withEvents: false);
 
         return new OrderTrackResource($order);
     }

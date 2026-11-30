@@ -21,10 +21,10 @@ final class OrderTimeline
     }
 
     /**
-     * @param  list<array{key?: string, at?: string}>|null  $existing
-     * @return list<array{key: string, label: string, at: string, done: bool, current: bool}>
+     * @param  list<array{key?: string, at?: string, note?: string}>|null  $existing
+     * @return list<array{key: string, label: string, at: string, done: bool, current: bool, note?: string}>
      */
-    public static function forStatus(string $status, ?CarbonInterface $placedAt = null, ?array $existing = null): array
+    public static function forStatus(string $status, ?CarbonInterface $placedAt = null, ?array $existing = null, ?string $source = null): array
     {
         $placedLabel = $placedAt?->timezone(config('app.timezone'))->format('j M, g:i A') ?? '';
         $existing = is_array($existing) ? $existing : [];
@@ -37,6 +37,16 @@ final class OrderTimeline
             }
 
             return $key === 'placed' ? $placedLabel : '';
+        };
+
+        $note = static function (string $key, bool $advancing) use ($existing, $source): string {
+            foreach ($existing as $step) {
+                if (($step['key'] ?? '') === $key && filled($step['note'] ?? null)) {
+                    return (string) $step['note'];
+                }
+            }
+
+            return $advancing && $source === 'manual' ? 'marked by admin' : '';
         };
 
         return match ($status) {
@@ -55,14 +65,14 @@ final class OrderTimeline
             'shipped' => [
                 self::step('placed', 'Order placed', $at('placed') ?: $placedLabel, true, false),
                 self::step('packed', 'Packed', $at('packed') ?: $placedLabel, true, false),
-                self::step('shipped', 'Shipped', $at('shipped') ?: now()->format('j M, g:i A'), true, false),
+                self::step('shipped', 'Shipped', $at('shipped') ?: now()->format('j M, g:i A'), true, false, $note('shipped', true)),
                 self::step('delivered', 'Delivered', '', false, true),
             ],
             'delivered' => [
                 self::step('placed', 'Order placed', $at('placed') ?: $placedLabel, true, false),
                 self::step('packed', 'Packed', $at('packed') ?: $placedLabel, true, false),
-                self::step('shipped', 'Shipped', $at('shipped') ?: $placedLabel, true, false),
-                self::step('delivered', 'Delivered', $at('delivered') ?: now()->format('j M, g:i A'), true, false),
+                self::step('shipped', 'Shipped', $at('shipped') ?: $placedLabel, true, false, $note('shipped', false)),
+                self::step('delivered', 'Delivered', $at('delivered') ?: now()->format('j M, g:i A'), true, false, $note('delivered', true)),
             ],
             default => self::initialPending(),
         };
@@ -95,10 +105,15 @@ final class OrderTimeline
     }
 
     /**
-     * @return array{key: string, label: string, at: string, done: bool, current: bool}
+     * @return array{key: string, label: string, at: string, done: bool, current: bool, note?: string}
      */
-    private static function step(string $key, string $label, string $at, bool $done, bool $current): array
+    private static function step(string $key, string $label, string $at, bool $done, bool $current, string $note = ''): array
     {
-        return compact('key', 'label', 'at', 'done', 'current');
+        $step = compact('key', 'label', 'at', 'done', 'current');
+        if ($note !== '') {
+            $step['note'] = $note;
+        }
+
+        return $step;
     }
 }

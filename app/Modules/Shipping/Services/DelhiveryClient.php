@@ -230,6 +230,123 @@ class DelhiveryClient
         return ['ok' => false, 'pickup_id' => null, 'error' => is_string($err) && $err !== '' ? substr($err, 0, 250) : 'Delhivery did not confirm the pickup.'];
     }
 
+    /**
+     * Track up to 50 waybills. Per-AWB parse errors are returned in `shipments[awb].error`
+     * so one bad packet cannot drop the rest of the batch.
+     * Dates and times are left raw here; the tracking service parses them as Asia/Kolkata.
+     *
+     * @param  list<string>  $waybills
+     * @return array{ok: bool, status: ?int, shipments: array<string, array<string, mixed>>, error: ?string}
+     */
+    public function trackByWaybills(array $waybills): array
+    {
+        $waybills = array_values(array_unique(array_filter(array_map('strval', $waybills))));
+        if ($waybills === []) {
+            return ['ok' => true, 'status' => null, 'shipments' => [], 'error' => null];
+        }
+        if (count($waybills) > 50) {
+            throw new \InvalidArgumentException('Delhivery tracking accepts at most 50 waybills per call.');
+        }
+
+        $response = $this->send('get', '/api/v1/packages/json/', ['waybill' => implode(',', $waybills)], timeout: 10);
+        if ($response === null) {
+            Log::warning('Delhivery tracking unreachable', ['waybill_count' => count($waybills)]);
+
+            return ['ok' => false, 'status' => null, 'shipments' => [], 'error' => 'Delhivery did not answer in time.'];
+        }
+
+        $status = $response->status();
+        if (in_array($status, [401, 403], true)) {
+            Log::error('Delhivery tracking unauthorised', ['status' => $status, 'waybill_count' => count($waybills)]);
+
+            return ['ok' => false, 'status' => $status, 'shipments' => [], 'error' => 'Delhivery refused the tracking request.'];
+        }
+        if (! $response->successful() || ! is_array($response->json())) {
+            Log::warning('Delhivery tracking failed', ['status' => $status, 'waybill_count' => count($waybills)]);
+
+            return ['ok' => false, 'status' => $status, 'shipments' => [], 'error' => 'Delhivery did not return tracking data.'];
+        }
+
+        $parsed = [];
+        $rows = $response->json('ShipmentData');
+        if (is_array($rows)) {
+            foreach ($rows as $i => $row) {
+                try {
+                    $packet = self::parseTrackingRow($row);
+                    if ($packet['awb'] === '') {
+                        continue;
+                    }
+                    $parsed[$packet['awb']] = $packet;
+                } catch (\Throwable $e) {
+                    Log::warning('Delhivery tracking packet skipped', ['index' => $i, 'error' => $e->getMessage()]);
+                }
+            }
+        }
+
+        foreach ($waybills as $awb) {
+            if (! isset($parsed[$awb])) {
+                $topError = self::text($response->json('Error'));
+                $parsed[$awb] = [
+                    'awb' => $awb,
+                    'found' => false,
+                    'error' => $topError ?? 'No tracking data for this waybill.',
+                    'status_type' => null,
+                    'status' => null,
+                    'status_at' => null,
+                    'location' => null,
+                    'instructions' => null,
+                    'expected_delivery_date' => null,
+                    'scans' => [],
+                ];
+            }
+        }
+
+        return ['ok' => true, 'status' => $status, 'shipments' => $parsed, 'error' => null];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function parseTrackingRow(mixed $row): array
+    {
+        $shipment = is_array($row) ? ($row['Shipment'] ?? $row) : null;
+        if (! is_array($shipment)) {
+            throw new \RuntimeException('Missing Shipment object.');
+        }
+        $awb = trim((string) ($shipment['AWB'] ?? ''));
+        $status = is_array($shipment['Status'] ?? null) ? $shipment['Status'] : [];
+        $scans = [];
+        $rawScans = $shipment['Scans'] ?? [];
+        if (is_array($rawScans)) {
+            foreach ($rawScans as $scanRow) {
+                $detail = is_array($scanRow) ? ($scanRow['ScanDetail'] ?? $scanRow) : null;
+                if (! is_array($detail)) {
+                    continue;
+                }
+                $scans[] = [
+                    'scan' => (string) ($detail['Scan'] ?? $detail['Status'] ?? ''),
+                    'scan_type' => (string) ($detail['ScanType'] ?? $detail['Type'] ?? ''),
+                    'scan_datetime' => (string) ($detail['ScanDateTime'] ?? $detail['StatusDateTime'] ?? ''),
+                    'location' => (string) ($detail['ScannedLocation'] ?? $detail['StatusLocation'] ?? $detail['Location'] ?? ''),
+                    'instructions' => (string) ($detail['Instructions'] ?? ''),
+                ];
+            }
+        }
+
+        return [
+            'awb' => $awb,
+            'found' => $awb !== '',
+            'error' => null,
+            'status_type' => self::text($status['StatusType'] ?? null),
+            'status' => self::text($status['Status'] ?? null),
+            'status_at' => self::text($status['StatusDateTime'] ?? null),
+            'location' => self::text($status['StatusLocation'] ?? null),
+            'instructions' => self::text($status['Instructions'] ?? null),
+            'expected_delivery_date' => self::text($shipment['ExpectedDeliveryDate'] ?? $shipment['PromisedDeliveryDate'] ?? null),
+            'scans' => $scans,
+        ];
+    }
+
     /** Null when Delhivery is unconfigured or unreachable. Never logs the token or the payload. */
     private function send(string $method, string $path, array $payload, bool $asForm = false, ?int $timeout = null): ?Response
     {

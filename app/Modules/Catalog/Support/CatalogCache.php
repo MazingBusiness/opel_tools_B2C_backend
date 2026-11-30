@@ -18,6 +18,13 @@ final class CatalogCache
 {
     private const VERSION_KEY = 'catalog:version';
 
+    /**
+     * Bump when the shape or membership of cached catalog payloads changes, so
+     * home and category pages (TTL 600s) pick up new fields or filters on deploy
+     * without a flush.
+     */
+    private const PAYLOAD_VERSION = 3;
+
     public static function version(): int
     {
         return (int) Cache::get(self::VERSION_KEY, 1);
@@ -25,7 +32,7 @@ final class CatalogCache
 
     public static function key(string $name): string
     {
-        return 'catalog:v'.self::version().':'.$name;
+        return 'catalog:v'.self::version().':p'.self::PAYLOAD_VERSION.':'.$name;
     }
 
     public static function bump(): void

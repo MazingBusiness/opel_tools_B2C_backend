@@ -3,6 +3,7 @@
 namespace App\Modules\Fulfilment\Models;
 
 use App\Modules\Auth\Models\User;
+use App\Modules\Shipping\Models\Shipment;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -33,5 +34,10 @@ class Invoice extends Model
     public function challans(): HasMany
     {
         return $this->hasMany(Challan::class);
+    }
+
+    public function shipments(): HasMany
+    {
+        return $this->hasMany(Shipment::class);
     }
 }

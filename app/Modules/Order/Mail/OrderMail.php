@@ -19,6 +19,8 @@ class OrderMail extends Mailable
 
     public const DELIVERED = 'delivered';
 
+    public const OUT_FOR_DELIVERY = 'out_for_delivery';
+
     public const STAFF_NEW_ORDER = 'staff_new_order';
 
     /** @var array<string, array{subject: string, heading: string, intro: string}> */
@@ -48,6 +50,11 @@ class OrderMail extends Mailable
             'heading' => 'Your order has been delivered',
             'intro' => 'Your order has been delivered. Thank you for shopping with us.',
         ],
+        self::OUT_FOR_DELIVERY => [
+            'subject' => 'Order :number is out for delivery',
+            'heading' => 'Your order is out for delivery',
+            'intro' => 'Your order is out for delivery.',
+        ],
         self::STAFF_NEW_ORDER => [
             'subject' => 'New order :number',
             'heading' => 'New order received',
@@ -55,7 +62,7 @@ class OrderMail extends Mailable
         ],
     ];
 
-    public function __construct(public Order $order, public string $event) {}
+    public function __construct(public Order $order, public string $event, public ?string $context = null) {}
 
     /** @return list<string> */
     public static function events(): array
@@ -97,11 +104,16 @@ class OrderMail extends Mailable
     {
         $forStaff = $this->event === self::STAFF_NEW_ORDER;
 
+        $intro = $this->copy()['intro'];
+        if ($this->event === self::OUT_FOR_DELIVERY && filled($this->context)) {
+            $intro .= ' AWB: '.self::md($this->context).'.';
+        }
+
         return new Content(markdown: 'mail.orders.status', with: [
             'order' => $this->order,
             'items' => $this->order->items,
             'heading' => $this->copy()['heading'],
-            'intro' => $this->copy()['intro'],
+            'intro' => $intro,
             'md' => self::md(...),
             'forStaff' => $forStaff,
             'orderUrl' => $forStaff ? null : config('seo.storefront_url').'/profile/orders/'.rawurlencode($this->order->number),

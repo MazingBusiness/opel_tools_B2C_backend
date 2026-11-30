@@ -17,6 +17,10 @@ Schedule::command('fulfilment:sweep-b2b-pushes')
     ->everyFiveMinutes()
     ->withoutOverlapping(10);
 
+Schedule::command('shipping:poll-tracking')
+    ->everyFifteenMinutes()
+    ->withoutOverlapping(15);
+
 // cPanel has no long-running worker: drain the database queue (order emails,
 // B2B pushes, Zoho address sync) from the scheduler every minute.
 Schedule::command('queue:work --stop-when-empty --max-time=55')

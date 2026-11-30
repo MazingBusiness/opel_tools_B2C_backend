@@ -64,6 +64,7 @@ class CartItemResource extends JsonResource
                 'unit_price' => $variant->unit_price,
                 'list_price' => $listPrice,
                 'mrp' => $mrp,
+                'comparison_price' => $variant->comparisonPrice(),
                 'current_stock' => $stock,
                 'min_qty' => $minQty,
             ] : null,

@@ -26,6 +26,7 @@ class ProductVariantResource extends JsonResource
             'unit_price' => $this->unit_price,
             'list_price' => $this->list_price,
             'mrp' => $this->mrp,
+            'comparison_price' => $this->comparisonPrice(),
             'carton_price' => $this->carton_price,
             'current_stock' => $this->current_stock,
             'in_stock' => $this->inStock(),

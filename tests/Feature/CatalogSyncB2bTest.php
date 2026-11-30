@@ -248,6 +248,40 @@ class CatalogSyncB2bTest extends TestCase
         $this->assertSame(12, (int) DB::table('products')->where('id', 70011)->value('warranty_months'));
     }
 
+    public function test_tax_is_stored_from_api_without_slab_validation(): void
+    {
+        $this->feed = $this->payload([
+            $this->sku(80010, 'MZ-TAX-18', ['tax' => 18]),
+            $this->sku(80011, 'MZ-TAX-STR', ['tax' => '12.50']),
+            $this->sku(80012, 'MZ-TAX-NONE'),
+            $this->sku(80013, 'MZ-TAX-BAD', ['tax' => 'GST']),
+            $this->sku(80014, 'MZ-TAX-ODD', ['tax' => 7.25]),
+            $this->sku(80015, 'MZ-TAX-ZERO', ['tax' => 0]),
+        ]);
+
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+
+        $this->assertEqualsWithDelta(18.0, (float) DB::table('products')->where('id', 80010)->value('tax'), 0.001);
+        $this->assertEqualsWithDelta(12.5, (float) DB::table('products')->where('id', 80011)->value('tax'), 0.001);
+        $this->assertNull(DB::table('products')->where('id', 80012)->value('tax'));
+        $this->assertNull(DB::table('products')->where('id', 80013)->value('tax'));
+        $this->assertEqualsWithDelta(7.25, (float) DB::table('products')->where('id', 80014)->value('tax'), 0.001);
+        $this->assertEqualsWithDelta(0.0, (float) DB::table('products')->where('id', 80015)->value('tax'), 0.001);
+
+        $this->feed = $this->payload([
+            $this->sku(80010, 'MZ-TAX-18', ['tax' => 28]),
+            $this->sku(80011, 'MZ-TAX-STR', ['tax' => 'not-a-rate']),
+            $this->sku(80012, 'MZ-TAX-NONE'),
+            $this->sku(80013, 'MZ-TAX-BAD', ['tax' => 'GST']),
+            $this->sku(80014, 'MZ-TAX-ODD', ['tax' => 7.25]),
+            $this->sku(80015, 'MZ-TAX-ZERO', ['tax' => 0]),
+        ]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+
+        $this->assertEqualsWithDelta(28.0, (float) DB::table('products')->where('id', 80010)->value('tax'), 0.001);
+        $this->assertNull(DB::table('products')->where('id', 80011)->value('tax'));
+    }
+
     public function test_first_complete_run_only_records_a_baseline(): void
     {
         $this->seed(CatalogSeeder::class);

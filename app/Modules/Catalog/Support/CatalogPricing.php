@@ -16,6 +16,31 @@ final class CatalogPricing
 {
     public const MARKUP = 1.10;
 
+    /** Display-only comparison price is selling / COMPARISON_DIVISOR (~24% off). */
+    public const COMPARISON_DIVISOR = 0.76;
+
+    /**
+     * Crossed-out comparison price for storefront display. Not charged.
+     *
+     * If the effective MRP is above the selling price (an admin override
+     * below MRP), the real MRP is used. Otherwise selling / 0.76, rounded
+     * the same way as pricingLogic() (cents, then round, then / 100).
+     */
+    public static function comparisonPrice(?string $sellingPrice, ?string $mrp = null): ?string
+    {
+        if ($sellingPrice === null) {
+            return null;
+        }
+
+        if ($mrp !== null && (float) $mrp > (float) $sellingPrice) {
+            return number_format((float) $mrp, 2, '.', '');
+        }
+
+        $cents = (int) round((float) $sellingPrice * 100);
+
+        return number_format((int) round($cents / self::COMPARISON_DIVISOR) / 100, 2, '.', '');
+    }
+
     public static function effective(?string $b2bPrice, ?string $override): ?string
     {
         if ($override !== null) {

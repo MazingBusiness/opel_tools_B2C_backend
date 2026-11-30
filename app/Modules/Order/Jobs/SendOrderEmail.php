@@ -41,7 +41,7 @@ class SendOrderEmail implements ShouldQueue
             return;
         }
 
-        Mail::to($to)->send(new OrderMail($order, $row->event));
+        Mail::to($to)->send(new OrderMail($order, $row->event, $row->context ?? null));
 
         DB::table('order_notifications')->where('id', $row->id)->update([
             'recipient' => Str::limit(implode(',', $to), 250, ''),

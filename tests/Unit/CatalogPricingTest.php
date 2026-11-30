@@ -37,4 +37,20 @@ class CatalogPricingTest extends TestCase
         $value = DB::table('product_variants')->where('id', $variant->id)->value(DB::raw($sql.' as price'));
         $this->assertEqualsWithDelta(1226.64, (float) $value, 0.001);
     }
+
+    public function test_comparison_price_divides_selling_by_0_76_and_rounds_cents(): void
+    {
+        $this->assertSame('144.74', CatalogPricing::comparisonPrice('110.00'));
+        $this->assertSame('144.74', CatalogPricing::comparisonPrice('110.00', '110.00'));
+        $this->assertSame('11.84', CatalogPricing::comparisonPrice('9.00'));
+        $this->assertNull(CatalogPricing::comparisonPrice(null));
+        $this->assertNull(CatalogPricing::comparisonPrice(null, '110.00'));
+    }
+
+    public function test_comparison_price_uses_real_mrp_when_selling_is_below_it(): void
+    {
+        $this->assertSame('1100.00', CatalogPricing::comparisonPrice('750.00', '1100.00'));
+        $this->assertSame('1973.68', CatalogPricing::comparisonPrice('1500.00', '1500.00'));
+        $this->assertSame('1973.68', CatalogPricing::comparisonPrice('1500.00', '1499.99'));
+    }
 }

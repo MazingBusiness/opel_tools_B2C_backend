@@ -32,9 +32,10 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 ])]
 class ProductVariant extends Model
 {
+    use HasCatalogOverride;
+
     /** @use HasFactory<ProductVariantFactory> */
     use HasFactory;
-    use HasCatalogOverride;
 
     /** @var list<string> */
     protected $with = ['catalogOverride'];
@@ -63,6 +64,17 @@ class ProductVariant extends Model
     public function effectiveUnitPrice(): float
     {
         return (float) $this->unit_price;
+    }
+
+    /** Display-only comparison price from this variant's effective selling price / MRP. */
+    public function comparisonPrice(): ?string
+    {
+        $selling = $this->unit_price;
+
+        return CatalogPricing::comparisonPrice(
+            $selling === null ? null : (string) $selling,
+            $this->mrp === null ? null : (string) $this->mrp,
+        );
     }
 
     /** Effective stock (B2B stock capped by any admin override). */

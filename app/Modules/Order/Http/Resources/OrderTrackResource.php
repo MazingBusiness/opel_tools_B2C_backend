@@ -2,11 +2,13 @@
 
 namespace App\Modules\Order\Http\Resources;
 
+use App\Modules\Order\Models\Order;
 use App\Modules\Order\Support\OrderTimeline;
+use App\Modules\Shipping\Support\ShipmentPresenter;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
-/** @mixin \App\Modules\Order\Models\Order */
+/** @mixin Order */
 class OrderTrackResource extends JsonResource
 {
     /**
@@ -41,6 +43,10 @@ class OrderTrackResource extends JsonResource
                 'pincode' => $this->shipping_pincode,
             ],
             'timeline' => $timeline,
+            'shipments' => $this->when(
+                $this->relationLoaded('trackingShipments'),
+                fn () => $this->trackingShipments->map(fn ($s) => ShipmentPresenter::public($s))->values()->all(),
+            ),
             'items' => $this->whenLoaded('items', fn () => $this->items->map(fn ($item) => [
                 'title' => $item->title,
                 'image_url' => $item->image_url,

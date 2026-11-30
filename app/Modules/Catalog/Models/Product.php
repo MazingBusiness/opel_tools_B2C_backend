@@ -31,6 +31,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'min_qty',
     'piece_per_carton',
     'warranty_months',
+    'tax',
     'synced_at',
 ])]
 class Product extends Model
@@ -60,7 +61,8 @@ class Product extends Model
     {
         if ($key === 'published') {
             // Admin can only hide (product, its category tree or its group).
-            return (bool) $b2b && ! $this->hiddenOnStorefront();
+            // Image-less products stay in stock and in admin, but not on the storefront.
+            return (bool) $b2b && ! $this->hiddenOnStorefront() && $this->hasUsableImage();
         }
 
         return $this->overrideValue($key) ?? $b2b;
@@ -91,6 +93,7 @@ class Product extends Model
             'published' => 'boolean',
             'approved' => 'boolean',
             'warranty_months' => 'integer',
+            'tax' => 'decimal:2',
             'synced_at' => 'datetime',
         ];
     }
@@ -123,7 +126,77 @@ class Product extends Model
             ->where($query->qualifyColumn('approved'), true)
             ->whereDoesntHave('catalogOverride', fn (Builder $o) => $o->where('hidden', true))
             ->when($hiddenCategories !== [], fn (Builder $q) => $q->whereNotIn($q->qualifyColumn('category_id'), $hiddenCategories))
-            ->when($hiddenGroups !== [], fn (Builder $q) => $q->whereNotIn($q->qualifyColumn('group_id'), $hiddenGroups));
+            ->when($hiddenGroups !== [], fn (Builder $q) => $q->whereNotIn($q->qualifyColumn('group_id'), $hiddenGroups))
+            ->hasUsableImage();
+    }
+
+    /**
+     * Effective thumbnail or any effective photo is a non-empty http(s) URL.
+     * Reads go through overrides (admin can add or clear images).
+     */
+    public function hasUsableImage(): bool
+    {
+        if (self::isUsableImageUrl($this->thumbnail_img)) {
+            return true;
+        }
+
+        foreach (is_array($this->photos) ? $this->photos : [] as $photo) {
+            $url = is_array($photo) ? ($photo['file_name'] ?? $photo['url'] ?? $photo['path'] ?? null) : $photo;
+            if (self::isUsableImageUrl($url)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public static function isUsableImageUrl(mixed $value): bool
+    {
+        if (! is_string($value)) {
+            return false;
+        }
+
+        $value = trim($value);
+
+        return $value !== ''
+            && (str_starts_with(strtolower($value), 'https://')
+                || str_starts_with(strtolower($value), 'http://'));
+    }
+
+    /**
+     * SQL twin of hasUsableImage(): coalesce(override, B2B) for thumbnail_img and photos.
+     * A non-null override wins, including an empty value that clears the B2B image.
+     */
+    public static function hasUsableImageSql(string $table = 'products'): string
+    {
+        $thumb = "coalesce((select po.thumbnail_img from product_overrides po where po.product_id = {$table}.id), {$table}.thumbnail_img)";
+        $photos = "coalesce((select po.photos from product_overrides po where po.product_id = {$table}.id), {$table}.photos)";
+        // Eloquent may store JSON with escaped slashes (https:\/\/); sync uses unescaped URLs.
+        $photosUrl = "lower(replace({$photos}, '\\/', '/'))";
+
+        return "(({$thumb} is not null and {$thumb} != '' and (lower({$thumb}) like 'https://%' or lower({$thumb}) like 'http://%'))"
+            .' or ('
+            ."{$photos} is not null and {$photos} != '' and {$photos} != '[]' and {$photos} != 'null'"
+            ." and ({$photosUrl} like '%https://%' or {$photosUrl} like '%http://%')"
+            .'))';
+    }
+
+    /**
+     * @param  Builder<Product>  $query
+     * @return Builder<Product>
+     */
+    public function scopeHasUsableImage(Builder $query): Builder
+    {
+        return $query->whereRaw(self::hasUsableImageSql($query->getModel()->getTable()));
+    }
+
+    /**
+     * @param  Builder<Product>  $query
+     * @return Builder<Product>
+     */
+    public function scopeWithoutUsableImage(Builder $query): Builder
+    {
+        return $query->whereRaw('not ('.self::hasUsableImageSql($query->getModel()->getTable()).')');
     }
 
     /**
