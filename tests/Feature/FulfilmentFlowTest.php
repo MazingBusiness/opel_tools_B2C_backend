@@ -317,7 +317,7 @@ class FulfilmentFlowTest extends TestCase
 
         $inv = $this->api()->postJson('/api/v1/admin/invoices', ['challan_ids' => [$id]])->assertCreated()->json('invoice');
 
-        $this->assertMatchesRegularExpression('#^KOL/B2C/0001/\d\d-\d\d$#', $inv['number']);
+        $this->assertMatchesRegularExpression('#^KOL/C/0001/\d\d-\d\d$#', $inv['number']);
         $this->assertTrue($inv['intra_state']);
         $this->assertSame('100.00', $inv['taxable_total']);
         $this->assertSame('9.00', $inv['cgst_total']);

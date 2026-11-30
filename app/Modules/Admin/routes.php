@@ -5,6 +5,7 @@ use App\Modules\Admin\Http\Controllers\AdminAuthController;
 use App\Modules\Admin\Http\Controllers\AdminCatalogController;
 use App\Modules\Admin\Http\Controllers\AdminHomeController;
 use App\Modules\Admin\Http\Controllers\AdminOrderController;
+use App\Modules\Admin\Http\Controllers\AdminOrderShippingQuoteController;
 use App\Modules\Admin\Http\Controllers\AdminSeoController;
 use App\Modules\Admin\Http\Controllers\AdminUserController;
 use Illuminate\Support\Facades\Route;
@@ -41,6 +42,14 @@ Route::prefix('admin/orders')->middleware(['auth:sanctum', 'admin', 'admin.modul
         ->where('number', 'OPL-[A-Za-z0-9\-]+');
     Route::patch('/{number}/payment-notes', [AdminOrderController::class, 'updatePaymentNotes'])
         ->where('number', 'OPL-[A-Za-z0-9\-]+');
+    Route::post('/{number}/serviceability-check', [AdminOrderController::class, 'checkServiceability'])
+        ->where('number', 'OPL-[A-Za-z0-9\-]+')
+        ->middleware('throttle:30,1');
+    Route::get('/{number}/shipping-quotes', [AdminOrderShippingQuoteController::class, 'index'])
+        ->where('number', 'OPL-[A-Za-z0-9\-]+');
+    Route::post('/{number}/shipping-quotes', [AdminOrderShippingQuoteController::class, 'store'])
+        ->where('number', 'OPL-[A-Za-z0-9\-]+')
+        ->middleware('throttle:30,1');
 });
 
 // Admin SEO v0: targets = page | product | category_group | category.

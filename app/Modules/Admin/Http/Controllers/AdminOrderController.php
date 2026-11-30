@@ -12,8 +12,12 @@ use App\Modules\Auth\Models\User;
 use App\Modules\Fulfilment\Services\OrderAllocator;
 use App\Modules\Order\Models\Order;
 use App\Modules\Order\Support\OrderTimeline;
+use App\Modules\Shipping\Services\PincodeServiceability;
+use App\Modules\Shipping\Support\Serviceability;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -158,6 +162,44 @@ class AdminOrderController extends Controller
         return $this->orderPayload($order);
     }
 
+    /**
+     * Re-run the Delhivery check for the order's shipping pincode. A real answer is
+     * saved on the order, judged against how it was paid; `unknown` leaves it as is.
+     */
+    public function checkServiceability(Request $request, string $number, PincodeServiceability $serviceability): JsonResponse
+    {
+        $order = $this->findOrder($number);
+        if (! self::canCheckServiceability($order)) {
+            return response()->json([
+                'message' => 'Delivery can only be checked on an unchecked order that is still waiting for approval.',
+            ], Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
+
+        $check = $serviceability->check((string) $order->shipping_pincode);
+
+        if (! $check->isUnknown()) {
+            $isCod = $order->payment_method === 'cod';
+            $status = match (true) {
+                ! $check->isServiceable() => Serviceability::NOT_SERVICEABLE,
+                $isCod && ! $check->cod => 'cod_not_available',
+                ! $isCod && ! $check->prepaid => 'prepaid_not_available',
+                default => Serviceability::SERVICEABLE,
+            };
+            $order->forceFill(['serviceability_status' => $status])->save();
+        }
+
+        Log::info('Admin checked order serviceability', [
+            'admin_id' => $request->user()?->id,
+            'order' => $order->number,
+            'pincode' => $order->shipping_pincode,
+            'result' => $order->serviceability_status,
+        ]);
+
+        $response = $this->orderPayload($order);
+
+        return $response->setData([...$response->getData(true), 'serviceability' => $check->toArray()]);
+    }
+
     public function updatePaymentNotes(UpdateAdminOrderPaymentNotesRequest $request, string $number): JsonResponse
     {
         $order = $this->findOrder($number);
@@ -166,6 +208,14 @@ class AdminOrderController extends Controller
         ]);
 
         return $this->orderPayload($order);
+    }
+
+    /** Only unknown results on orders nobody has approved, cancelled or shipped yet are worth re-checking. */
+    private static function canCheckServiceability(Order $order): bool
+    {
+        return $order->serviceability_status === Serviceability::UNKNOWN
+            && $order->status === 'processing'
+            && $order->approval_status === null;
     }
 
     private function findOrder(string $number): Order

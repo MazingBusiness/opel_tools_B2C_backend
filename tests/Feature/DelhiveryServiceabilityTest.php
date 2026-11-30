@@ -3,16 +3,19 @@
 namespace Tests\Feature;
 
 use App\Modules\Address\Models\Address;
+use App\Modules\Admin\Models\Admin;
 use App\Modules\Auth\Models\User;
 use App\Modules\Cart\Models\CartItem;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Order\Models\Order;
+use App\Modules\Order\Support\OrderTimeline;
 use App\Modules\Shipping\Services\DelhiveryClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 /** Fixtures are real track.delhivery.com responses (Nov 2026), `center` stripped. */
@@ -213,5 +216,105 @@ class DelhiveryServiceabilityTest extends TestCase
 
         $this->placeOrder($user, $address, 'zoho')->assertUnprocessable()->assertJsonPath('reason', 'serviceability_unavailable');
         $this->assertSame(0, Order::query()->count());
+    }
+
+    private function unknownOrder(string $pincode, string $method): Order
+    {
+        return Order::query()->create([
+            'user_id' => User::factory()->create()->id,
+            'number' => 'OPL-TEST'.$pincode,
+            'status' => 'processing',
+            'shipping_name' => 'Ship To', 'shipping_phone' => '919876543210', 'shipping_line1' => '1 Street',
+            'shipping_city' => 'City', 'shipping_state' => 'State', 'shipping_pincode' => $pincode,
+            'serviceability_status' => 'unknown',
+            'item_count' => 1, 'subtotal' => 500, 'shipping_fee' => 0, 'grand_total' => 500, 'currency' => 'INR',
+            'payment_method' => $method, 'payment_status' => 'unpaid',
+            'timeline' => OrderTimeline::forStatus('processing', now()),
+        ]);
+    }
+
+    private function checkAsAdmin(Order $order)
+    {
+        $token = Admin::factory()->super()->create()->createToken('opel-b2c-admin', ['admin'])->plainTextToken;
+
+        return $this->withToken($token)->postJson("/api/v1/admin/orders/{$order->number}/serviceability-check");
+    }
+
+    public function test_admin_recheck_saves_serviceable(): void
+    {
+        $this->fakeDelhivery(['110017' => '110017']);
+        $order = $this->unknownOrder('110017', 'cod');
+
+        Log::spy();
+
+        $this->checkAsAdmin($order)->assertOk()
+            ->assertJsonPath('order.serviceability_status', 'serviceable')
+            ->assertJsonPath('serviceability.cod', true);
+        $this->assertSame('serviceable', $order->fresh()->serviceability_status);
+        Log::shouldHaveReceived('info')->withArgs(fn ($msg, $ctx) => $msg === 'Admin checked order serviceability'
+            && $ctx['order'] === $order->number && $ctx['result'] === 'serviceable' && is_int($ctx['admin_id']))->once();
+    }
+
+    public function test_admin_recheck_flags_cod_order_where_cash_is_not_collected(): void
+    {
+        $this->fakeDelhivery(['194103' => '194103']);
+        $order = $this->unknownOrder('194103', 'cod');
+
+        $this->checkAsAdmin($order)->assertOk()->assertJsonPath('order.serviceability_status', 'cod_not_available');
+    }
+
+    public function test_admin_recheck_saves_not_serviceable(): void
+    {
+        $this->fakeDelhivery([]);
+        $order = $this->unknownOrder('999999', 'cod');
+
+        $this->checkAsAdmin($order)->assertOk()->assertJsonPath('order.serviceability_status', 'not_serviceable');
+    }
+
+    public function test_admin_recheck_while_delhivery_down_keeps_unknown(): void
+    {
+        Http::fake([self::URL => Http::response('bad gateway', 502)]);
+        $order = $this->unknownOrder('110017', 'cod');
+
+        $this->checkAsAdmin($order)->assertOk()
+            ->assertJsonPath('order.serviceability_status', 'unknown')
+            ->assertJsonPath('serviceability.status', 'unknown');
+    }
+
+    public function test_admin_recheck_requires_admin(): void
+    {
+        Http::fake();
+        $order = $this->unknownOrder('110017', 'cod');
+
+        $this->postJson("/api/v1/admin/orders/{$order->number}/serviceability-check")->assertUnauthorized();
+        Http::assertNothingSent();
+    }
+
+    /** @return array<string, array{0: array<string, mixed>}> */
+    public static function uncheckableOrders(): array
+    {
+        return [
+            'already checked' => [['serviceability_status' => 'not_serviceable']],
+            'checked at placement' => [['serviceability_status' => 'serviceable']],
+            'approved' => [['approval_status' => 'approved']],
+            'partly approved' => [['approval_status' => 'partial']],
+            'cancelled' => [['status' => 'cancelled']],
+            'shipped' => [['status' => 'shipped']],
+            'delivered' => [['status' => 'delivered']],
+        ];
+    }
+
+    /** @param  array<string, mixed>  $state */
+    #[DataProvider('uncheckableOrders')]
+    public function test_admin_recheck_is_refused_outside_unknown_pending_approval(array $state): void
+    {
+        Http::fake();
+        $order = $this->unknownOrder('110017', 'cod');
+        $order->forceFill($state)->save();
+        $before = $order->fresh()->serviceability_status;
+
+        $this->checkAsAdmin($order)->assertStatus(422);
+        Http::assertNothingSent();
+        $this->assertSame($before, $order->fresh()->serviceability_status);
     }
 }

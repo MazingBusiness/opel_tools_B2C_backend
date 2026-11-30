@@ -57,13 +57,13 @@ final class DocumentNumber
         return sprintf('CH/%s/%06d/%s', $short, self::next("CH:{$short}:{$fy}"), $fy);
     }
 
-    /** KOL/B2C/0001/26-27 */
+    /** KOL/C/0001/26-27 */
     public static function invoice(string $branch, CarbonInterface $at): string
     {
         $at = $at->copy()->setTimezone('Asia/Kolkata');
         $short = Branches::short($branch);
         $fy = self::financialYear($at);
 
-        return sprintf('%s/B2C/%04d/%s', $short, self::next("INV:{$short}:{$fy}"), $fy);
+        return sprintf('%s/C/%04d/%s', $short, self::next("INV:{$short}:{$fy}"), $fy);
     }
 }

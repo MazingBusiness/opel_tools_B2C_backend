@@ -31,6 +31,12 @@
         <env name="SMS_OTP_ENABLED" value="true"/>
         <env name="DELHIVERY_API_TOKEN" value="test-dlv-token"/>
         <env name="DELHIVERY_BASE_URL" value="https://dlv.test"/>
+        <env name="ORIGIN_PINCODE_KOLKATA" value=""/>
+        <env name="DELHIVERY_PICKUP_KOLKATA" value=""/>
+        <env name="ORIGIN_PINCODE_DELHI" value=""/>
+        <env name="DELHIVERY_PICKUP_DELHI" value=""/>
+        <env name="ORIGIN_PINCODE_MUMBAI" value=""/>
+        <env name="DELHIVERY_PICKUP_MUMBAI" value=""/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>

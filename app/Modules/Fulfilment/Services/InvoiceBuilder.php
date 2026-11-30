@@ -95,6 +95,9 @@ class InvoiceBuilder
         if ($cancelled) {
             abort(Response::HTTP_UNPROCESSABLE_ENTITY, "Order {$cancelled->order->number} was cancelled after challan {$cancelled->number}; it cannot be invoiced.");
         }
+        if ($challans->map(fn (Challan $c) => $c->order->payment_method === 'cod')->unique()->count() > 1) {
+            abort(Response::HTTP_UNPROCESSABLE_ENTITY, 'COD and prepaid orders cannot share an invoice: Delhivery ships one parcel as either COD or prepaid.');
+        }
         $unsettled = $challans->first(fn (Challan $c) => $c->items->contains(
             fn ($i) => in_array($i->b2bPush?->status, [B2bPush::FAILED, B2bPush::NEEDS_CHECK], true)
         ));
