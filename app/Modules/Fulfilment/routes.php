@@ -32,4 +32,5 @@ Route::middleware(['auth:sanctum', 'admin', 'admin.module:fulfilment'])->prefix(
     Route::get('/invoices/{id}', [AdminInvoiceController::class, 'show'])->whereNumber('id');
     Route::post('/invoices/preview', [AdminInvoiceController::class, 'preview']);
     Route::post('/invoices', [AdminInvoiceController::class, 'store']);
+    Route::post('/invoices/{id}/push-zoho', [AdminInvoiceController::class, 'pushToZoho'])->whereNumber('id');
 });

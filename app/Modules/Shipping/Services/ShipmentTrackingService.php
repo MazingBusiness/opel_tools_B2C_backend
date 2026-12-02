@@ -295,6 +295,7 @@ class ShipmentTrackingService
         }
 
         $moved = $shipments->contains(fn (Shipment $s) => in_array($s->tracking_status, [
+            Shipment::TRACK_PICKED_UP,
             Shipment::TRACK_IN_TRANSIT,
             Shipment::TRACK_OUT_FOR_DELIVERY,
             Shipment::TRACK_DELIVERED,

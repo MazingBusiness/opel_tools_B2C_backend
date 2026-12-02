@@ -22,7 +22,7 @@ class OrderPlacementTest extends TestCase
             'user_id' => $user->id, 'name' => 'Home', 'phone' => '919876543210', 'line1' => '1 Street',
             'city' => 'Pune', 'state' => 'Maharashtra', 'pincode' => '411001', 'type' => 'home', 'is_default' => true,
         ]);
-        $product = Product::factory()->create(['published' => true, 'approved' => true]);
+        $product = Product::factory()->create(['published' => true, 'approved' => true, 'tax' => 18]);
         $variant = $product->defaultVariant;
         $variant->update(['part_no' => 'MZ11018', 'unit_price' => 500, 'current_stock' => 10]);
         $taxId = DB::table('taxes')->insertGetId(['name' => 'GST', 'rate' => 18]);

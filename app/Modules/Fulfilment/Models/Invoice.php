@@ -10,6 +10,16 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Invoice extends Model
 {
+    public const ZOHO_PUSHING = 'pushing';
+
+    public const ZOHO_SENT = 'sent';
+
+    public const ZOHO_MISMATCH = 'mismatch';
+
+    public const ZOHO_NEEDS_CHECK = 'needs_check';
+
+    public const ZOHO_FAILED = 'failed';
+
     protected $guarded = ['id'];
 
     protected function casts(): array
@@ -18,6 +28,7 @@ class Invoice extends Model
             'intra_state' => 'boolean',
             'taxable_total' => 'decimal:2', 'cgst_total' => 'decimal:2', 'sgst_total' => 'decimal:2',
             'igst_total' => 'decimal:2', 'round_off' => 'decimal:2', 'grand_total' => 'decimal:2',
+            'zoho_total' => 'decimal:2', 'zoho_attempts' => 'integer', 'zoho_pushed_at' => 'datetime',
         ];
     }
 

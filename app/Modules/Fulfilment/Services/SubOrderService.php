@@ -45,9 +45,6 @@ class SubOrderService
                 $tax = $orderItem->gst_rate !== null
                     ? ['gst_rate' => (float) $orderItem->gst_rate, 'hsn' => $orderItem->hsn]
                     : TaxSnapshot::forProduct($orderItem->product_id, $orderItem->variant_id);
-                if ($tax['gst_rate'] === null) {
-                    abort(Response::HTTP_UNPROCESSABLE_ENTITY, "No GST rate is set for {$item->part_no}. Set it on the product before making a challan.");
-                }
                 $line = $challan->items()->create([
                     ...$tax,
                     'sub_order_item_id' => $item->id,

@@ -3,7 +3,7 @@
 namespace App\Modules\Order\Http\Resources;
 
 use App\Modules\Order\Models\Order;
-use App\Modules\Order\Support\OrderTimeline;
+use App\Modules\Order\Support\CustomerOrderTracking;
 use App\Modules\Shipping\Support\ShipmentPresenter;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
@@ -18,9 +18,8 @@ class OrderTrackResource extends JsonResource
      */
     public function toArray(Request $request): array
     {
-        $timeline = is_array($this->timeline) && $this->timeline !== []
-            ? $this->timeline
-            : OrderTimeline::forStatus((string) $this->status, $this->created_at, null);
+        $tracking = CustomerOrderTracking::present($this->resource);
+        $timeline = $tracking['timeline'];
 
         $phone = (string) $this->shipping_phone;
         $maskedPhone = strlen($phone) >= 4
@@ -30,7 +29,7 @@ class OrderTrackResource extends JsonResource
         return [
             'id' => $this->number,
             'number' => $this->number,
-            'status' => $this->status,
+            'status' => $tracking['status'],
             'payment_method' => $this->payment_method ?: 'zoho',
             'payment_status' => $this->payment_status,
             'placed_at' => $this->created_at?->toIso8601String(),

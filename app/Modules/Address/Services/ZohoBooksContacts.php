@@ -19,7 +19,12 @@ class ZohoBooksContacts
 
     public function enabled(): bool
     {
-        foreach (['organization_id', 'client_id', 'client_secret', 'party_code_field'] as $key) {
+        return $this->invoicesEnabled() && filled(config('zoho_books.party_code_field'));
+    }
+
+    public function invoicesEnabled(): bool
+    {
+        foreach (['organization_id', 'client_id', 'client_secret'] as $key) {
             if (blank(config("zoho_books.{$key}"))) {
                 return false;
             }
@@ -175,7 +180,12 @@ class ZohoBooksContacts
         ];
     }
 
-    private function accessToken(): string
+    public function forgetAccessToken(): void
+    {
+        Cache::forget(self::TOKEN_CACHE_KEY);
+    }
+
+    public function accessToken(): string
     {
         $cached = Cache::get(self::TOKEN_CACHE_KEY);
         if (is_string($cached) && $cached !== '') {
@@ -204,7 +214,7 @@ class ZohoBooksContacts
         return (string) $token;
     }
 
-    private function url(string $path): string
+    public function url(string $path): string
     {
         return rtrim((string) config('zoho_books.api_base'), '/').$path
             .'?organization_id='.urlencode((string) config('zoho_books.organization_id'));

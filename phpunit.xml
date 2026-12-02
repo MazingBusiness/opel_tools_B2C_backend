@@ -37,6 +37,9 @@
         <env name="DELHIVERY_PICKUP_DELHI" value=""/>
         <env name="ORIGIN_PINCODE_MUMBAI" value=""/>
         <env name="DELHIVERY_PICKUP_MUMBAI" value=""/>
+        <env name="ZOHO_LOCATION_ID_KOLKATA" value=""/>
+        <env name="ZOHO_LOCATION_ID_DELHI" value=""/>
+        <env name="ZOHO_LOCATION_ID_MUMBAI" value=""/>
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>

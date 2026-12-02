@@ -7,6 +7,7 @@ use App\Modules\Admin\Support\AdminAccess;
 use App\Modules\Fulfilment\Models\Challan;
 use App\Modules\Fulfilment\Models\Invoice;
 use App\Modules\Fulfilment\Services\InvoiceBuilder;
+use App\Modules\Fulfilment\Services\ZohoInvoiceService;
 use App\Modules\Fulfilment\Support\Branches;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
@@ -16,7 +17,10 @@ use Symfony\Component\HttpFoundation\Response;
 
 class AdminInvoiceController extends Controller
 {
-    public function __construct(private readonly InvoiceBuilder $builder) {}
+    public function __construct(
+        private readonly InvoiceBuilder $builder,
+        private readonly ZohoInvoiceService $zoho,
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -43,6 +47,8 @@ class AdminInvoiceController extends Controller
                 'city' => $i->billing_city,
                 'challans_count' => $i->challans_count,
                 'grand_total' => (string) $i->grand_total,
+                'zoho_status' => $i->zoho_status,
+                'zoho_invoice_id' => $i->zoho_invoice_id,
                 'created_at' => $i->created_at?->toIso8601String(),
             ])->all(),
             'meta' => ['current_page' => $page->currentPage(), 'last_page' => $page->lastPage(), 'total' => $page->total()],
@@ -58,6 +64,7 @@ class AdminInvoiceController extends Controller
             'branch_name' => Branches::all()[$i->branch]['name'],
             'branch_state' => Branches::all()[$i->branch]['state'],
             'challans' => $i->challans->map(fn ($c) => ['id' => $c->id, 'number' => $c->number, 'order_number' => $c->order?->number])->all(),
+            'zoho_meta' => $this->zoho->metaFor($i),
         ])]);
     }
 
@@ -71,6 +78,25 @@ class AdminInvoiceController extends Controller
         $invoice = $this->builder->create($this->challanIds($request), $request->user()?->getAuthIdentifier());
 
         return $this->show($request, $invoice->id)->setStatusCode(201);
+    }
+
+    public function pushToZoho(Request $request, int $id): JsonResponse
+    {
+        AdminAccess::assertBranch($request, Invoice::query()->whereKey($id)->value('branch'));
+
+        $data = $request->validate([
+            'line_taxes' => ['nullable', 'array'],
+            'line_taxes.*' => ['required', 'numeric', Rule::in($this->zoho->activeTaxRates())],
+        ]);
+
+        $lineTaxes = [];
+        foreach ((array) ($data['line_taxes'] ?? []) as $itemId => $rate) {
+            $lineTaxes[(int) $itemId] = (float) $rate;
+        }
+
+        $this->zoho->push($id, $lineTaxes);
+
+        return $this->show($request, $id);
     }
 
     /** @return list<int> */

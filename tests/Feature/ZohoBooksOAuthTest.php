@@ -51,7 +51,7 @@ class ZohoBooksOAuthTest extends TestCase
         $this->assertSame('offline', $q['access_type']);
         $this->assertSame('consent', $q['prompt']);
         $this->assertSame('https://api.opeltools.com/api/v1/zoho/books/oauth/callback', $q['redirect_uri']);
-        $this->assertSame('ZohoBooks.contacts.CREATE,ZohoBooks.contacts.UPDATE,ZohoBooks.contacts.READ,ZohoBooks.settings.READ', $q['scope']);
+        $this->assertSame('ZohoBooks.contacts.CREATE,ZohoBooks.contacts.UPDATE,ZohoBooks.contacts.READ,ZohoBooks.settings.READ,ZohoBooks.invoices.CREATE,ZohoBooks.invoices.READ', $q['scope']);
         $this->assertSame('abc', $q['state']);
     }
 

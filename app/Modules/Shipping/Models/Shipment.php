@@ -33,6 +33,8 @@ class Shipment extends Model
 
     public const TRACK_BOOKED = 'booked';
 
+    public const TRACK_PICKED_UP = 'picked_up';
+
     public const TRACK_IN_TRANSIT = 'in_transit';
 
     public const TRACK_OUT_FOR_DELIVERY = 'out_for_delivery';

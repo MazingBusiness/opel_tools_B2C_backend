@@ -77,6 +77,7 @@ class PushChallanItemToB2b implements ShouldBeUnique, ShouldQueue
                 ->post(config('b2b_api.base_url').'/order-item', [
                     'part_no' => $line->part_no,
                     'order_id' => $line->challan->sub_order_id,
+                    'order_no' => $line->challan->number,
                     'qty' => $line->qty,
                     'price' => (float) $line->unit_price,
                     'warehouse_id' => (int) $warehouseId,

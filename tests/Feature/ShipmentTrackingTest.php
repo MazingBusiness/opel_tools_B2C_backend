@@ -179,7 +179,7 @@ class ShipmentTrackingTest extends TestCase
         ]));
 
         $this->refresh($booked['shipment']['id'])->assertOk()
-            ->assertJsonPath('data.tracking_status', 'in_transit')
+            ->assertJsonPath('data.tracking_status', 'picked_up')
             ->assertJsonPath('data.expected_delivery_date', '2026-12-05')
             ->assertJsonPath('data.location', 'Delhi')
             ->assertJsonPath('data.events.0.scan', 'Picked Up');
@@ -272,7 +272,7 @@ class ShipmentTrackingTest extends TestCase
         $this->reply('/api/v1/packages/json/', $this->packet($booked['waybill'], 'PU', 'Picked Up', [
             $this->scan('Picked Up', 'PU', '2026-11-30 15:10:00'),
         ]));
-        $this->refresh($booked['shipment']['id'])->assertOk()->assertJsonPath('data.tracking_status', 'in_transit');
+        $this->refresh($booked['shipment']['id'])->assertOk()->assertJsonPath('data.tracking_status', 'picked_up');
         $this->assertSame('cancelled', $booked['order']->fresh()->status);
 
         $other = $this->booked();
@@ -399,7 +399,8 @@ class ShipmentTrackingTest extends TestCase
         $this->app['auth']->forgetGuards();
         $public = $this->getJson('/api/v1/orders/track/'.$booked['order']->number)->assertOk();
         $public->assertJsonPath('data.shipments.0.waybill', $booked['waybill']);
-        $public->assertJsonPath('data.shipments.0.tracking_status', 'in_transit');
+        $public->assertJsonPath('data.shipments.0.tracking_status', 'picked_up');
+        $public->assertJsonPath('data.status', 'picked_up');
         $public->assertJsonPath('data.shipments.0.expected_delivery_date', '2026-12-05');
         $public->assertJsonPath('data.shipments.0.location', 'Delhi');
         $public->assertJsonPath('data.shipments.0.tracking_url', 'https://www.delhivery.com/track/package/'.$booked['waybill']);
@@ -518,7 +519,7 @@ class ShipmentTrackingTest extends TestCase
 
         $this->assertTrue((bool) Shipment::query()->find($stale['shipment']['id'])->tracking_stale);
         $this->assertTrue((bool) Shipment::query()->find($staleScan['shipment']['id'])->tracking_stale);
-        $this->assertSame('in_transit', Shipment::query()->find($booked['shipment']['id'])->tracking_status);
+        $this->assertSame('picked_up', Shipment::query()->find($booked['shipment']['id'])->tracking_status);
         $this->assertSame('booked', Shipment::query()->where('waybill', $waybills[1])->value('tracking_status'));
         $this->assertNotNull(Shipment::query()->where('waybill', $waybills[1])->value('tracking_error'));
     }
@@ -543,8 +544,8 @@ class ShipmentTrackingTest extends TestCase
         ]), $this->packet($booked['waybill'], 'UD', 'Pending', [
             $this->scan('Pending', 'UD', '2026-12-01 09:00:00'),
         ]));
-        $this->refresh($booked['shipment']['id'])->assertOk()->assertJsonPath('data.tracking_status', 'in_transit');
-        $this->refresh($booked['shipment']['id'])->assertOk()->assertJsonPath('data.tracking_status', 'in_transit');
+        $this->refresh($booked['shipment']['id'])->assertOk()->assertJsonPath('data.tracking_status', 'picked_up');
+        $this->refresh($booked['shipment']['id'])->assertOk()->assertJsonPath('data.tracking_status', 'picked_up');
         $this->api()->postJson('/api/v1/admin/shipments/'.$booked['shipment']['id'].'/cancel')
             ->assertStatus(422)
             ->assertJsonPath('message', fn ($m) => str_contains($m, 'picked up'));
@@ -559,5 +560,54 @@ class ShipmentTrackingTest extends TestCase
             ->assertJsonPath('order.status', 'shipped');
         $shipped = collect($booked['order']->fresh()->timeline)->firstWhere('key', 'shipped');
         $this->assertSame('marked by admin', $shipped['note']);
+    }
+
+    public function test_customer_tracking_flow_advances_packed_picked_up_in_transit_completed_while_admin_stays_standard(): void
+    {
+        $booked = $this->booked();
+        $number = $booked['order']->number;
+
+        // 1. Invoiced & booked (not picked up yet): admin is still processing, customer sees packed + 5-step timeline.
+        $this->api()->getJson('/api/v1/admin/orders/'.$number)->assertOk()->assertJsonPath('order.status', 'processing');
+        $ownerPacked = $this->shopperApi()->getJson('/api/v1/orders/'.$number)->assertOk();
+        $ownerPacked->assertJsonPath('data.status', 'packed');
+        $ownerPacked->assertJsonPath('data.timeline.0.key', 'placed');
+        $ownerPacked->assertJsonPath('data.timeline.0.done', true);
+        $ownerPacked->assertJsonPath('data.timeline.1.key', 'packed');
+        $ownerPacked->assertJsonPath('data.timeline.1.done', true);
+        $ownerPacked->assertJsonPath('data.timeline.2.key', 'picked_up');
+        $ownerPacked->assertJsonPath('data.timeline.2.current', true);
+
+        // 2. Picked up (PU): admin moves to shipped, customer sees picked_up.
+        $this->reply('/api/v1/packages/json/', $this->packet($booked['waybill'], 'PU', 'Picked Up', [
+            $this->scan('Picked Up', 'PU', '2026-11-30 15:10:00'),
+        ]));
+        $this->refresh($booked['shipment']['id'])->assertOk()->assertJsonPath('data.tracking_status', 'picked_up');
+        $this->api()->getJson('/api/v1/admin/orders/'.$number)->assertOk()->assertJsonPath('order.status', 'shipped');
+        $ownerPicked = $this->shopperApi()->getJson('/api/v1/orders/'.$number)->assertOk();
+        $ownerPicked->assertJsonPath('data.status', 'picked_up');
+        $ownerPicked->assertJsonPath('data.timeline.2.done', true);
+        $ownerPicked->assertJsonPath('data.timeline.3.current', true);
+
+        // 3. In transit (UD): customer sees in_transit.
+        $this->reply('/api/v1/packages/json/', $this->packet($booked['waybill'], 'UD', 'In Transit', [
+            $this->scan('In Transit', 'UD', '2026-12-01 09:00:00'),
+        ], at: '2026-12-01 09:00:00'));
+        $this->refresh($booked['shipment']['id'])->assertOk()->assertJsonPath('data.tracking_status', 'in_transit');
+        $ownerTransit = $this->shopperApi()->getJson('/api/v1/orders/'.$number)->assertOk();
+        $ownerTransit->assertJsonPath('data.status', 'in_transit');
+        $ownerTransit->assertJsonPath('data.timeline.3.done', true);
+        $ownerTransit->assertJsonPath('data.timeline.4.current', true);
+
+        // 4. Delivered (DL): admin sees delivered, customer sees completed (all 5 steps done).
+        $this->reply('/api/v1/packages/json/', $this->packet($booked['waybill'], 'DL', 'Delivered', [
+            $this->scan('Delivered', 'DL', '2026-12-02 11:00:00'),
+        ], at: '2026-12-02 11:00:00'));
+        $this->refresh($booked['shipment']['id'])->assertOk()->assertJsonPath('data.tracking_status', 'delivered');
+        $this->api()->getJson('/api/v1/admin/orders/'.$number)->assertOk()->assertJsonPath('order.status', 'delivered');
+        $ownerDone = $this->shopperApi()->getJson('/api/v1/orders/'.$number)->assertOk();
+        $ownerDone->assertJsonPath('data.status', 'completed');
+        $ownerDone->assertJsonPath('data.timeline.4.key', 'completed');
+        $ownerDone->assertJsonPath('data.timeline.4.done', true);
     }
 }

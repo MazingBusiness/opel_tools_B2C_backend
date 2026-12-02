@@ -32,6 +32,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
     'piece_per_carton',
     'warranty_months',
     'tax',
+    'zoho_item_id',
     'synced_at',
 ])]
 class Product extends Model

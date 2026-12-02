@@ -189,8 +189,10 @@ class FulfilmentFlowTest extends TestCase
         $this->assertSame('sent', $push->status);
         $this->assertSame('77', $push->b2c_order_record_id);
         $sub = SubOrder::query()->where('branch', 'MUMBAI')->firstOrFail();
+        $challan = $push->challanItem->challan;
         Http::assertSent(fn (Request $r) => str_ends_with($r->url(), '/order-item')
-            && $r['order_id'] === $sub->id && $r['warehouse_id'] === 6 && $r['qty'] === 2
+            && $r['order_id'] === $sub->id && $r['order_no'] === $challan->number
+            && $r['warehouse_id'] === 6 && $r['qty'] === 2
             && $r['price'] === 118.59 && $r['part_no'] === 'MZ1'
             && $r->hasHeader('Authorization', 'Bearer test-token'));
     }
@@ -349,14 +351,21 @@ class FulfilmentFlowTest extends TestCase
         $this->assertFalse(IndianState::same('West Bengal', 'Maharashtra'));
     }
 
-    public function test_challan_is_blocked_when_no_gst_rate_is_known(): void
+    public function test_challan_and_invoice_preserve_null_gst_rate_when_missing(): void
     {
         $order = $this->order([['MZ1', 1, 100]]);
         OrderItem::query()->update(['gst_rate' => null, 'product_id' => 999999]);
         $this->approve($order, ['MZ1' => ['KOLKATA' => 1]]);
 
-        $this->challan($this->sub($order, 'KOLKATA'))->assertStatus(422)->assertJsonFragment(['message' => 'No GST rate is set for MZ1. Set it on the product before making a challan.']);
-        $this->assertDatabaseCount('challans', 0);
+        $this->challan($this->sub($order, 'KOLKATA'))->assertOk();
+        $challanId = Challan::query()->value('id');
+        B2bPush::query()->update(['status' => 'sent']);
+
+        $inv = $this->postJson('/api/v1/admin/invoices', ['challan_ids' => [$challanId]])
+            ->assertCreated()
+            ->json('invoice');
+
+        $this->assertNull($inv['items'][0]['gst_rate']);
     }
 
     public function test_invoice_blocked_for_unsettled_push_or_cancelled_order(): void

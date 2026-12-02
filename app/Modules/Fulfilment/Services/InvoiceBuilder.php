@@ -115,15 +115,23 @@ class InvoiceBuilder
         $branchState = Branches::all()[$first->branch]['state'];
         $intra = IndianState::same($branchState, (string) $first->order->shipping_state);
 
+        $orderItemIds = $challans->flatMap(fn (Challan $c) => $c->items->pluck('order_item_id'))->filter()->unique()->values()->all();
+        $zohoItemIds = $orderItemIds === [] ? [] : DB::table('order_items')
+            ->join('products', 'products.id', '=', 'order_items.product_id')
+            ->whereIn('order_items.id', $orderItemIds)
+            ->pluck('products.zoho_item_id', 'order_items.id')
+            ->all();
+
         $cents = fn (float $v): int => (int) round($v * 100);
         $lines = [];
         $t = ['gross' => 0, 'taxable' => 0, 'cgst' => 0, 'sgst' => 0, 'igst' => 0];
         foreach ($challans as $challan) {
             foreach ($challan->items as $item) {
                 // Rate, HSN and price all come from the challan line's snapshot, never the live catalog.
-                $rate = (float) $item->gst_rate;
+                $rate = $item->gst_rate === null ? null : (float) $item->gst_rate;
+                $calcRate = $rate ?? 0.0;
                 $gross = $cents((float) $item->unit_price) * $item->qty;
-                $taxable = (int) round($gross * 100 / (100 + $rate));
+                $taxable = (int) round($gross * 100 / (100 + $calcRate));
                 $tax = $gross - $taxable;
                 $cgst = $intra ? intdiv($tax, 2) : 0;
                 $sgst = $intra ? $tax - $cgst : 0;
@@ -135,9 +143,10 @@ class InvoiceBuilder
                     'title' => $item->title,
                     'part_no' => $item->part_no,
                     'hsn' => $item->hsn,
+                    'zoho_item_id' => filled($zohoItemIds[$item->order_item_id] ?? null) ? (string) $zohoItemIds[$item->order_item_id] : null,
                     'qty' => $item->qty,
                     'unit_price' => (string) $item->unit_price,
-                    'gst_rate' => number_format($rate, 2, '.', ''),
+                    'gst_rate' => $rate === null ? null : number_format($rate, 2, '.', ''),
                     'taxable' => $taxable / 100,
                     'cgst' => $cgst / 100,
                     'sgst' => $sgst / 100,

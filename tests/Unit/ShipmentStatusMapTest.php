@@ -21,7 +21,7 @@ class ShipmentStatusMapTest extends TestCase
         return [
             'manifested stays booked' => ['UD', 'Manifested', ShipmentStatusMap::BOOKED],
             'not picked stays booked' => ['UD', 'Not Picked', ShipmentStatusMap::BOOKED],
-            'picked up is in transit' => ['PU', 'Picked Up', ShipmentStatusMap::IN_TRANSIT],
+            'picked up is picked_up' => ['PU', 'Picked Up', ShipmentStatusMap::PICKED_UP],
             'in transit UD' => ['UD', 'In Transit', ShipmentStatusMap::IN_TRANSIT],
             'out for delivery' => ['UD', 'Out for Delivery', ShipmentStatusMap::OUT_FOR_DELIVERY],
             'dispatched is ofd' => ['UD', 'Dispatched', ShipmentStatusMap::OUT_FOR_DELIVERY],
@@ -39,6 +39,12 @@ class ShipmentStatusMapTest extends TestCase
 
     public function test_advance_never_returns_to_booked_or_leaves_delivered_or_rto(): void
     {
+        $this->assertSame(ShipmentStatusMap::PICKED_UP, ShipmentStatusMap::advance('booked', ShipmentStatusMap::PICKED_UP));
+        $this->assertSame(ShipmentStatusMap::PICKED_UP, ShipmentStatusMap::advance('picked_up', ShipmentStatusMap::BOOKED));
+        $this->assertSame(ShipmentStatusMap::IN_TRANSIT, ShipmentStatusMap::advance('picked_up', ShipmentStatusMap::IN_TRANSIT));
+        $this->assertSame(ShipmentStatusMap::IN_TRANSIT, ShipmentStatusMap::advance('in_transit', ShipmentStatusMap::PICKED_UP));
+        $this->assertSame(ShipmentStatusMap::OUT_FOR_DELIVERY, ShipmentStatusMap::advance('out_for_delivery', ShipmentStatusMap::PICKED_UP));
+        $this->assertSame(ShipmentStatusMap::UNDELIVERED, ShipmentStatusMap::advance('undelivered', ShipmentStatusMap::PICKED_UP));
         $this->assertSame(ShipmentStatusMap::IN_TRANSIT, ShipmentStatusMap::advance('in_transit', ShipmentStatusMap::BOOKED));
         $this->assertSame(ShipmentStatusMap::IN_TRANSIT, ShipmentStatusMap::advance('in_transit', ShipmentStatusMap::IN_TRANSIT));
         $this->assertSame(ShipmentStatusMap::OUT_FOR_DELIVERY, ShipmentStatusMap::advance('in_transit', ShipmentStatusMap::OUT_FOR_DELIVERY));

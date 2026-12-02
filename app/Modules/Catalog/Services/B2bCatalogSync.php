@@ -173,6 +173,7 @@ class B2bCatalogSync
         $sellable = (float) $mrp > 0;
         $warrantyMonths = self::warrantyMonths($item);
         $tax = self::taxValue($item);
+        $zohoItemId = self::zohoItemId($item);
 
         $existing = DB::table('product_variants')->where('part_no', $partNo)->first();
         if ($existing) {
@@ -190,6 +191,7 @@ class B2bCatalogSync
                 'published' => $sellable,
                 'warranty_months' => $warrantyMonths,
                 'tax' => $tax,
+                'zoho_item_id' => $zohoItemId,
                 'synced_at' => $now,
                 'updated_at' => $now,
             ]);
@@ -205,8 +207,6 @@ class B2bCatalogSync
                 'current_stock' => array_sum($stockByCode),
                 'updated_at' => $now,
             ]);
-
-            $this->upsertProductTax($productId, $taxId, $now);
 
             return 'updated';
         }
@@ -238,6 +238,7 @@ class B2bCatalogSync
             'piece_per_carton' => 1,
             'warranty_months' => $warrantyMonths,
             'tax' => $tax,
+            'zoho_item_id' => $zohoItemId,
             'synced_at' => $now,
             'created_at' => $now,
             'updated_at' => $now,
@@ -284,7 +285,6 @@ class B2bCatalogSync
             $variantId = (int) DB::table('product_variants')->insertGetId($variantRow);
         }
 
-        $this->upsertProductTax($productId, $taxId, $now);
         $this->syncWarehouses($variantId, $stockByCode, $mrp, $now);
 
         return 'inserted';
@@ -489,6 +489,18 @@ class B2bCatalogSync
      *
      * @param  array<string, mixed>  $item
      */
+    /** @param  array<string, mixed>  $item */
+    public static function zohoItemId(array $item): ?string
+    {
+        $raw = $item['zoho_item_id'] ?? null;
+        if (! is_int($raw) && ! is_string($raw)) {
+            return null;
+        }
+        $val = trim((string) $raw);
+
+        return $val === '' ? null : $val;
+    }
+
     public static function taxValue(array $item): ?string
     {
         $tax = $item['tax'] ?? null;

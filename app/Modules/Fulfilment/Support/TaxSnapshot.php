@@ -14,11 +14,7 @@ final class TaxSnapshot
     /** @return array{gst_rate: ?float, hsn: ?string}  null rate = not configured; never guessed */
     public static function forProduct(?int $productId, ?int $variantId = null): array
     {
-        $rate = $productId === null ? null : DB::table('product_taxes')
-            ->join('taxes', 'taxes.id', '=', 'product_taxes.tax_id')
-            ->where('product_taxes.product_id', $productId)
-            ->orderBy('product_taxes.id')
-            ->value('taxes.rate');
+        $rate = $productId === null ? null : DB::table('products')->where('id', $productId)->value('tax');
         $hsn = $variantId === null ? null : DB::table('product_variants')->where('id', $variantId)->value('hsncode');
         $hsn = filled($hsn) ? $hsn : ($productId === null ? null : DB::table('products')->where('id', $productId)->value('hsncode'));
 
