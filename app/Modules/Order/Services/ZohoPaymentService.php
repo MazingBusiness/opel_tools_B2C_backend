@@ -4,12 +4,23 @@ namespace App\Modules\Order\Services;
 
 use App\Modules\Order\Models\Order;
 use App\Modules\Order\Models\ZohoPaymentToken;
+use Illuminate\Http\Client\Response;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
 
 class ZohoPaymentService
 {
+    private const REFRESH_LOCK_KEY = 'zoho_payments.token_refresh';
+
+    private const REFRESH_BUFFER_MINUTES = 5;
+
+    private const MIN_TTL_SECONDS = 60;
+
+    private const MAX_TTL_SECONDS = 3600;
+
     public function authUrl(string $state = 'b2c_payment_oauth'): string
     {
         $accountId = (string) config('zoho_payments.account_id');
@@ -33,7 +44,7 @@ class ZohoPaymentService
      */
     public function exchangeCode(string $code): array
     {
-        $response = Http::asForm()->post(
+        $response = Http::asForm()->timeout(20)->post(
             rtrim((string) config('zoho_payments.accounts_base'), '/').'/oauth/v2/token',
             [
                 'grant_type' => 'authorization_code',
@@ -46,7 +57,10 @@ class ZohoPaymentService
 
         $data = $response->json() ?? [];
         if (! $response->successful() || empty($data['access_token'])) {
-            Log::error('[ZohoPayment] OAuth code exchange failed', ['body' => $response->body()]);
+            Log::error('[ZohoPayment] OAuth code exchange failed', [
+                'status' => $response->status(),
+                'error' => $data['error'] ?? null,
+            ]);
             throw new RuntimeException('Failed to exchange Zoho OAuth code.');
         }
 
@@ -58,7 +72,7 @@ class ZohoPaymentService
     /**
      * @return array{access_token: string}|array{auth_required: true, auth_url: string}
      */
-    public function accessTokenOrAuth(): array
+    public function accessTokenOrAuth(bool $forceRefresh = false, ?string $staleAccessToken = null): array
     {
         $token = ZohoPaymentToken::query()->orderByDesc('id')->first();
         if (! $token || ! $token->refresh_token) {
@@ -68,17 +82,41 @@ class ZohoPaymentService
             ];
         }
 
-        if ($token->expires_at && now()->greaterThanOrEqualTo($token->expires_at->subMinute())) {
-            $this->refresh($token);
-            $token->refresh();
+        if (! $forceRefresh && ! $this->needsRefresh($token)) {
+            return ['access_token' => $token->access_token];
         }
 
-        return ['access_token' => $token->access_token];
+        return Cache::lock(self::REFRESH_LOCK_KEY, 25)->block(10, function () use ($forceRefresh, $staleAccessToken): array {
+            $latest = ZohoPaymentToken::query()->orderByDesc('id')->first();
+            if (! $latest || ! $latest->refresh_token) {
+                return [
+                    'auth_required' => true,
+                    'auth_url' => $this->authUrl(),
+                ];
+            }
+
+            if ($forceRefresh) {
+                if (
+                    $staleAccessToken !== null
+                    && $latest->access_token !== $staleAccessToken
+                    && ! $this->needsRefresh($latest)
+                ) {
+                    return ['access_token' => $latest->access_token];
+                }
+            } elseif (! $this->needsRefresh($latest)) {
+                return ['access_token' => $latest->access_token];
+            }
+
+            $this->refresh($latest);
+            $latest->refresh();
+
+            return ['access_token' => $latest->access_token];
+        });
     }
 
     public function refresh(ZohoPaymentToken $token): void
     {
-        $response = Http::asForm()->post(
+        $response = Http::asForm()->timeout(20)->post(
             rtrim((string) config('zoho_payments.accounts_base'), '/').'/oauth/v2/token',
             [
                 'grant_type' => 'refresh_token',
@@ -90,14 +128,17 @@ class ZohoPaymentService
 
         $data = $response->json() ?? [];
         if (! $response->successful() || empty($data['access_token'])) {
-            Log::error('[ZohoPayment] Refresh failed', ['body' => $response->body()]);
+            Log::error('[ZohoPayment] Refresh failed', [
+                'status' => $response->status(),
+                'error' => $data['error'] ?? null,
+            ]);
             throw new RuntimeException('Failed to refresh Zoho Payment token.');
         }
 
         $token->update([
             'access_token' => $data['access_token'],
-            'expires_at' => now()->addSeconds((int) ($data['expires_in'] ?? 3600)),
-            'refresh_token' => $data['refresh_token'] ?? $token->refresh_token,
+            'expires_at' => $this->resolveExpiresAt($data),
+            'refresh_token' => ! empty($data['refresh_token']) ? $data['refresh_token'] : $token->refresh_token,
         ]);
     }
 
@@ -116,7 +157,7 @@ class ZohoPaymentService
         $payload = [
             'amount' => (float) $order->grand_total,
             'currency' => $order->currency ?: 'INR',
-            'email' => $customer['email'] ?: 'orders@opel.local',
+            'email' => ($customer['email'] ?? null) ?: 'orders@opel.local',
             'phone' => $this->nationalPhone($customer['phone'] ?? $order->shipping_phone),
             'reference_id' => $order->number,
             'description' => 'OPEL order '.$order->number,
@@ -132,13 +173,20 @@ class ZohoPaymentService
         $accountId = config('zoho_payments.account_id');
         $url = rtrim((string) config('zoho_payments.api_base'), '/').'/paymentlinks?account_id='.$accountId;
 
-        $response = Http::withHeaders([
-            'Authorization' => 'Zoho-oauthtoken '.$tok['access_token'],
-            'Content-Type' => 'application/json',
-        ])->post($url, $payload);
+        $response = $this->sendAuthorizedPost($url, $payload, $tok['access_token']);
+        if ($this->isUnauthorizedResponse($response)) {
+            $refreshed = $this->accessTokenOrAuth(true, $tok['access_token']);
+            if (! empty($refreshed['auth_required'])) {
+                throw new RuntimeException('Zoho Payments OAuth required. Visit: '.$refreshed['auth_url']);
+            }
+            $response = $this->sendAuthorizedPost($url, $payload, $refreshed['access_token']);
+        }
 
         if ($response->failed()) {
-            Log::error('[ZohoPayment] Create link failed', ['body' => $response->body()]);
+            Log::error('[ZohoPayment] Create link failed', [
+                'status' => $response->status(),
+                'message' => $response->json('message'),
+            ]);
             $message = $response->json('message');
             throw new RuntimeException(is_string($message) && $message !== ''
                 ? $message
@@ -162,7 +210,6 @@ class ZohoPaymentService
         ];
     }
 
-
     /**
      * Server-side status check for a payment link (authoritative).
      *
@@ -180,15 +227,20 @@ class ZohoPaymentService
             .'/paymentlinks/'.rawurlencode($paymentLinkId)
             .'?account_id='.$accountId;
 
-        $response = Http::withHeaders([
-            'Authorization' => 'Zoho-oauthtoken '.$tok['access_token'],
-            'Content-Type' => 'application/json',
-        ])->get($url);
+        $response = $this->sendAuthorizedGet($url, $tok['access_token']);
+        if ($this->isUnauthorizedResponse($response)) {
+            $refreshed = $this->accessTokenOrAuth(true, $tok['access_token']);
+            if (! empty($refreshed['auth_required'])) {
+                return null;
+            }
+            $response = $this->sendAuthorizedGet($url, $refreshed['access_token']);
+        }
 
         if ($response->failed()) {
             Log::warning('[ZohoPayment] fetchPaymentLink failed', [
                 'payment_link_id' => $paymentLinkId,
-                'body' => $response->body(),
+                'status' => $response->status(),
+                'message' => $response->json('message'),
             ]);
 
             return null;
@@ -214,6 +266,74 @@ class ZohoPaymentService
     public function isFailedStatus(string $status): bool
     {
         return in_array(strtolower($status), ['failed', 'failure', 'cancelled', 'canceled', 'expired'], true);
+    }
+
+    private function needsRefresh(ZohoPaymentToken $token): bool
+    {
+        return blank($token->access_token)
+            || ! $token->expires_at
+            || now()->greaterThanOrEqualTo($token->expires_at->copy()->subMinutes(self::REFRESH_BUFFER_MINUTES));
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     */
+    private function resolveExpiresAt(array $data): Carbon
+    {
+        $raw = null;
+        if (isset($data['expires_in_sec']) && is_numeric($data['expires_in_sec']) && (int) $data['expires_in_sec'] > 0) {
+            $raw = (int) $data['expires_in_sec'];
+        } elseif (isset($data['expires_in']) && is_numeric($data['expires_in']) && (int) $data['expires_in'] > 0) {
+            $raw = (int) $data['expires_in'];
+        }
+
+        if ($raw === null) {
+            $seconds = self::MAX_TTL_SECONDS;
+        } elseif ($raw > 86400) {
+            $seconds = intdiv($raw, 1000);
+        } else {
+            $seconds = $raw;
+        }
+
+        $seconds = max(self::MIN_TTL_SECONDS, min($seconds, self::MAX_TTL_SECONDS));
+
+        return now()->addSeconds($seconds);
+    }
+
+    private function isUnauthorizedResponse(Response $response): bool
+    {
+        if ($response->status() === 401) {
+            return true;
+        }
+
+        if (! in_array($response->status(), [400, 403], true)) {
+            return false;
+        }
+
+        $message = strtolower((string) $response->json('message', ''));
+
+        return str_contains($message, 'not an authorized user')
+            || str_contains($message, 'invalid oauth token')
+            || str_contains($message, 'invalid_oauth_token');
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    private function sendAuthorizedPost(string $url, array $payload, string $accessToken): Response
+    {
+        return Http::withHeaders([
+            'Authorization' => 'Zoho-oauthtoken '.$accessToken,
+            'Content-Type' => 'application/json',
+        ])->timeout(20)->post($url, $payload);
+    }
+
+    private function sendAuthorizedGet(string $url, string $accessToken): Response
+    {
+        return Http::withHeaders([
+            'Authorization' => 'Zoho-oauthtoken '.$accessToken,
+            'Content-Type' => 'application/json',
+        ])->timeout(20)->get($url);
     }
 
     private function nationalPhone(mixed $phone): ?string
@@ -249,7 +369,7 @@ class ZohoPaymentService
         ZohoPaymentToken::query()->create([
             'access_token' => $data['access_token'],
             'refresh_token' => $data['refresh_token'] ?? null,
-            'expires_at' => now()->addSeconds((int) ($data['expires_in'] ?? 3600)),
+            'expires_at' => $this->resolveExpiresAt($data),
         ]);
     }
 }
