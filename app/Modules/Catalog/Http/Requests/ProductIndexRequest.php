@@ -47,7 +47,7 @@ class ProductIndexRequest extends FormRequest
             'min' => ['sometimes', 'nullable', 'numeric', 'min:0'],
             'max' => ['sometimes', 'nullable', 'numeric', 'min:0', 'gte:min'],
             'in_stock' => ['sometimes', 'boolean'],
-            'sort' => ['sometimes', 'nullable', Rule::in(['price_low_to_high', 'price_high_to_low', 'new_arrival'])],
+            'sort' => ['sometimes', 'nullable', Rule::in(['recommended', 'price_low_to_high', 'price_high_to_low', 'new_arrival', 'newest'])],
             'page' => ['sometimes', 'integer', 'min:1'],
             'per_page' => ['sometimes', 'integer', 'min:1', 'max:50'],
         ];

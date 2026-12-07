@@ -2,9 +2,12 @@
 
 namespace App\Modules\Admin\Http\Requests;
 
+use App\Modules\Catalog\Models\Category;
+use App\Modules\Catalog\Services\HomePage;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Validator;
 
 /**
  * Whole-layout save. Image URLs must be https; links must be an internal path
@@ -50,6 +53,13 @@ class UpdateAdminHomeRequest extends FormRequest
             'sections.*.product_limit' => [$band, 'nullable', 'integer', 'min:4', 'max:24'],
             'sections.*.pinned_part_nos' => [$band, 'nullable', 'array', 'max:24'],
             'sections.*.pinned_part_nos.*' => [$band, 'string', 'max:64'],
+            'sections.*.show_brands' => [$band, 'sometimes', 'boolean'],
+            'sections.*.brands' => [$band, 'nullable', 'array', 'max:8'],
+            'sections.*.brands.*.id' => [$band, 'required', 'integer', 'distinct', 'exists:brands,id'],
+            'sections.*.brands.*.image_url' => [$band, 'nullable', 'string', 'max:2048', $this->httpsUrl()],
+            'sections.*.categories' => [$band, 'nullable', 'array', 'max:'.HomePage::FEATURED_CATEGORY_LIMIT],
+            'sections.*.categories.*.id' => [$band, 'required', 'integer', 'distinct', 'exists:categories,id'],
+            'sections.*.categories.*.image_url' => [$band, 'nullable', 'string', 'max:2048', $this->httpsUrl()],
 
             'sections.*.banners' => [$row, 'required', 'array', 'min:1', 'max:4'],
             'sections.*.banners.*.title' => [$row, 'required', 'string', 'max:120'],
@@ -61,6 +71,38 @@ class UpdateAdminHomeRequest extends FormRequest
             'sections.*.banners.*.image_url' => [$row, ...$image],
             'sections.*.banners.*.tone' => [$row, 'nullable', Rule::in(self::TONES)],
         ];
+    }
+
+    /**
+     * Picked categories must belong to the band's group.
+     *
+     * @return list<Closure>
+     */
+    public function after(): array
+    {
+        return [function (Validator $validator): void {
+            foreach ((array) $this->input('sections', []) as $i => $section) {
+                if (! is_array($section) || ($section['type'] ?? null) !== 'category_band') {
+                    continue;
+                }
+                $ids = collect((array) ($section['categories'] ?? []))
+                    ->map(fn ($c) => is_array($c) ? (int) ($c['id'] ?? 0) : 0)
+                    ->filter();
+                if ($ids->isEmpty()) {
+                    continue;
+                }
+                $inGroup = Category::query()
+                    ->where('category_group_id', (int) ($section['group_id'] ?? 0))
+                    ->whereIn('id', $ids->all())
+                    ->pluck('id')
+                    ->map(fn ($id): int => (int) $id);
+                foreach ($ids as $j => $id) {
+                    if (! $inGroup->contains($id)) {
+                        $validator->errors()->add("sections.{$i}.categories.{$j}.id", 'This category is not in the band\'s group.');
+                    }
+                }
+            }
+        }];
     }
 
     private function httpsUrl(): Closure

@@ -2,6 +2,7 @@
 
 namespace App\Modules\Fulfilment\Services;
 
+use App\Modules\Fulfilment\Jobs\PushPurchaseBagToB2b;
 use App\Modules\Fulfilment\Models\SubOrder;
 use App\Modules\Fulfilment\Support\Branches;
 use App\Modules\Fulfilment\Support\DocumentNumber;
@@ -97,6 +98,7 @@ class OrderAllocator
             }
 
             $created = collect();
+            $createdItems = [];
             foreach (Branches::codes() as $branch) {
                 if (! isset($byBranch[$branch])) {
                     continue;
@@ -108,16 +110,25 @@ class OrderAllocator
                     'approved_by' => $adminId,
                 ]);
                 foreach ($byBranch[$branch] as [$item, $qty]) {
-                    $sub->items()->create([
+                    $subItem = $sub->items()->create([
                         'order_item_id' => $item->id,
                         'part_no' => $item->part_no,
                         'qty' => $qty,
                     ]);
+                    $createdItems[] = [$branch, $subItem];
                 }
                 $created->push($sub);
             }
 
             $this->finish($order);
+
+            $parts = array_values(array_unique(array_map(fn (array $pair) => $pair[1]->part_no, $createdItems)));
+            $pendingByPartBranch = $this->pendingByPartAndBranch($parts);
+
+            foreach ($createdItems as [$branch, $subItem]) {
+                $pendingQty = $pendingByPartBranch[$subItem->part_no][$branch] ?? (int) $subItem->qty;
+                PushPurchaseBagToB2b::dispatch($subItem->id, $pendingQty);
+            }
 
             return $created;
         });
@@ -185,5 +196,33 @@ class OrderAllocator
             'approval_status' => $status,
             'allocation_version' => $order->allocation_version + 1,
         ]);
+    }
+
+    /**
+     * Total unchallaned, uncancelled B2C sub-order qty per part_no and branch.
+     *
+     * @param  list<string>  $parts
+     * @return array<string, array<string, int>>
+     */
+    private function pendingByPartAndBranch(array $parts): array
+    {
+        if ($parts === []) {
+            return [];
+        }
+
+        $rows = DB::table('sub_order_items')
+            ->join('sub_orders', 'sub_orders.id', '=', 'sub_order_items.sub_order_id')
+            ->whereIn('sub_order_items.part_no', $parts)
+            ->groupBy('sub_order_items.part_no', 'sub_orders.branch')
+            ->select('sub_order_items.part_no', 'sub_orders.branch')
+            ->selectRaw('SUM(sub_order_items.qty - sub_order_items.qty_challaned - sub_order_items.qty_cancelled) as pending')
+            ->get();
+
+        $out = [];
+        foreach ($rows as $r) {
+            $out[$r->part_no][$r->branch] = max(0, (int) $r->pending);
+        }
+
+        return $out;
     }
 }

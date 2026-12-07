@@ -45,7 +45,7 @@ class CatalogOverrideService
         'products' => [
             'name' => 'string', 'description' => 'text', 'thumbnail_img' => 'url', 'photos' => 'urls',
             'tags' => 'string', 'hsncode' => 'string', 'unit' => 'string', 'min_qty' => 'qty',
-            'piece_per_carton' => 'qty', 'hidden' => 'bool', 'sort_order' => 'sort',
+            'piece_per_carton' => 'qty', 'hidden' => 'bool',
         ],
         'variants' => [
             'label' => 'string', 'thumbnail_img' => 'url', 'unit_price' => 'money', 'list_price' => 'money',

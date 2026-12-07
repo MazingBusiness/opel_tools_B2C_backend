@@ -270,10 +270,8 @@ class CategoryPage
         $productRows = $this->search->baseQuery([])
             ->whereIn('products.category_id', $categoryIds);
         $this->search->orderInStockFirst($productRows);
+        $this->search->orderRecommended($productRows);
         $productRows = $productRows
-            ->orderByRaw('(select po.sort_order from product_overrides po where po.product_id = products.id) is null')
-            ->orderByRaw('(select po.sort_order from product_overrides po where po.product_id = products.id)')
-            ->orderByDesc('products.id')
             ->toBase()
             ->get(['products.id', 'products.category_id']);
 

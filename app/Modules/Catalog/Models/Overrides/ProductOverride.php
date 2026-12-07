@@ -15,7 +15,7 @@ class ProductOverride extends CatalogOverride
     {
         return [
             'name', 'description', 'thumbnail_img', 'photos', 'tags', 'hsncode',
-            'unit', 'min_qty', 'piece_per_carton', 'hidden', 'sort_order',
+            'unit', 'min_qty', 'piece_per_carton', 'hidden',
         ];
     }
 
@@ -27,7 +27,6 @@ class ProductOverride extends CatalogOverride
             'min_qty' => 'integer',
             'piece_per_carton' => 'integer',
             'hidden' => 'boolean',
-            'sort_order' => 'integer',
             'version' => 'integer',
         ];
     }

@@ -3,6 +3,7 @@
 namespace App\Modules\Catalog\Http\Resources;
 
 use App\Modules\Catalog\Models\Product;
+use App\Modules\Catalog\Support\ProductDescription;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -23,7 +24,8 @@ class ProductDetailResource extends JsonResource
             'name' => $this->name,
             'slug' => $this->slug,
             'hsncode' => $this->hsncode,
-            'description' => $this->description,
+            // Rendered as HTML on the storefront; admin overrides and legacy rows too.
+            'description' => $this->description === null ? null : (ProductDescription::clean($this->description) ?? ''),
             'tags' => $this->tags === null || $this->tags === ''
                 ? []
                 : array_values(array_filter(array_map('trim', explode(',', $this->tags)))),

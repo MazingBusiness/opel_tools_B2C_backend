@@ -540,4 +540,125 @@ class CatalogSyncB2bTest extends TestCase
         $this->assertSame(1, Order::query()->count());
         $this->assertSame(1, DB::table('order_items')->where('product_id', 1)->count());
     }
+
+    public function test_description_is_sanitised_html_refreshed_each_sync_and_kept_when_missing(): void
+    {
+        $html = '<p onclick="x()" style="color:red">The <strong onmouseover="alert(1)">OPEL 5332</strong> blower.</p>'
+            .'<script>alert(1)</script><iframe src="https://evil.test"></iframe>'
+            .'<ul><li>600W</li></ul><a href="javascript:alert(1)">bad</a><a href="https://opel.test/x">ok</a>';
+        $this->feed = $this->payload([$this->sku(70001, 'MZ-D1', ['description' => $html])]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+
+        $stored = DB::table('products')->where('id', 70001)->value('description');
+        $this->assertSame(
+            '<p>The <strong>OPEL 5332</strong> blower.</p><ul><li>600W</li></ul>'
+            .'<a rel="nofollow noopener noreferrer">bad</a><a href="https://opel.test/x" rel="nofollow noopener noreferrer">ok</a>',
+            $stored,
+        );
+
+        $this->feed = $this->payload([$this->sku(70001, 'MZ-D1', ['description' => '<p>Updated <em>copy</em></p>'])]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+        $this->assertSame('<p>Updated <em>copy</em></p>', DB::table('products')->where('id', 70001)->value('description'));
+
+        foreach ([null, '', '   ', '<script>x</script>'] as $empty) {
+            $this->feed = $this->payload([$this->sku(70001, 'MZ-D1', ['description' => $empty])]);
+            $this->artisan('catalog:sync-b2b')->assertSuccessful();
+            $this->assertSame('<p>Updated <em>copy</em></p>', DB::table('products')->where('id', 70001)->value('description'));
+        }
+
+        // New product without a description falls back to its name.
+        $this->feed = $this->payload([$this->sku(70002, 'MZ-D2')]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+        $this->assertSame('OPEL ITEM MZ-D2', DB::table('products')->where('id', 70002)->value('description'));
+    }
+
+    public function test_storefront_description_is_sanitised_and_admin_override_wins(): void
+    {
+        $this->feed = $this->payload([$this->sku(70003, 'MZ-D3', ['description' => '<p>B2B <b>copy</b></p>'])]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+
+        $this->getJson('/api/v1/products/70003')->assertOk()->assertJsonPath('data.description', '<p>B2B <b>copy</b></p>');
+
+        ProductOverride::query()->create(['product_id' => 70003, 'description' => '<h2 onclick="x()">Admin</h2><img src="https://cdn.test/a.png" onerror="x()"><script>x</script>']);
+        $this->getJson('/api/v1/products/70003')->assertOk()
+            ->assertJsonPath('data.description', '<h2>Admin</h2><img src="https://cdn.test/a.png" />');
+
+        // Legacy raw rows are cleaned on the way out too.
+        ProductOverride::query()->where('product_id', 70003)->delete();
+        DB::table('products')->where('id', 70003)->update(['description' => '<p style="x">Old<script>x</script></p>']);
+        CatalogCache::bump();
+        $this->getJson('/api/v1/products/70003')->assertOk()->assertJsonPath('data.description', '<p>Old</p>');
+    }
+
+    public function test_hsncode_is_stored_on_product_and_variant_and_kept_when_missing(): void
+    {
+        $this->feed = $this->payload([$this->sku(70004, 'MZ-H1', ['hsncode' => ' 84679900 '])]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+
+        $this->assertSame('84679900', DB::table('products')->where('id', 70004)->value('hsncode'));
+        $this->assertSame('84679900', DB::table('product_variants')->where('part_no', 'MZ-H1')->value('hsncode'));
+
+        $this->feed = $this->payload([$this->sku(70004, 'MZ-H1', ['hsncode' => 85087000])]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+        $this->assertSame('85087000', DB::table('products')->where('id', 70004)->value('hsncode'));
+
+        $this->feed = $this->payload([$this->sku(70004, 'MZ-H1', ['hsncode' => null])]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+        $this->assertSame('85087000', DB::table('products')->where('id', 70004)->value('hsncode'));
+        $this->assertSame('85087000', DB::table('product_variants')->where('part_no', 'MZ-H1')->value('hsncode'));
+    }
+
+    public function test_brand_comes_from_feed_matched_by_b2b_id_then_slug_with_prefix_fallback(): void
+    {
+        $opel = DB::table('brands')->insertGetId(['name' => 'OPEL', 'slug' => 'opel', 'is_active' => true]);
+
+        $this->feed = $this->payload([
+            $this->sku(70010, 'MZ-B1', ['brand' => ['id' => 187, 'name' => 'Opel']]),
+            // Name says OPEL but the feed says Bosch: feed wins.
+            $this->sku(70011, 'MZ-B2', ['brand' => ['id' => 55, 'name' => 'Bosch']]),
+            // No brand in the feed: name-prefix guess.
+            $this->sku(70012, 'MZ-B3', ['name' => 'MATRIX HAMMER']),
+            $this->sku(70013, 'MZ-B4', ['name' => 'NO PREFIX THING', 'brand' => null]),
+        ]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+
+        $brandOf = fn (int $id): object => DB::table('brands')->where('id', DB::table('products')->where('id', $id)->value('brand_id'))->first();
+
+        $this->assertSame($opel, $brandOf(70010)->id, 'existing opel row is claimed, so OPEL-first home band still matches');
+        $this->assertSame(187, (int) $brandOf(70010)->b2b_id);
+        $this->assertSame('opel', $brandOf(70010)->slug);
+        $this->assertSame('Opel', $brandOf(70010)->name);
+        $this->assertSame('bosch', $brandOf(70011)->slug);
+        $this->assertSame(55, (int) $brandOf(70011)->b2b_id);
+        $this->assertSame('matrix', $brandOf(70012)->slug);
+        $this->assertNull($brandOf(70012)->b2b_id);
+        $this->assertSame('unbranded', $brandOf(70013)->slug);
+
+        // B2B renames brand 55: same row, new name, slug untouched.
+        $this->feed = $this->payload([$this->sku(70011, 'MZ-B2', ['brand' => ['id' => 55, 'name' => 'Bosch India']])]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+        $this->assertSame('Bosch India', $brandOf(70011)->name);
+        $this->assertSame('bosch', $brandOf(70011)->slug);
+        $this->assertSame(1, DB::table('brands')->where('b2b_id', 55)->count());
+    }
+
+    public function test_missing_warranty_and_tax_keep_stored_values(): void
+    {
+        $this->feed = $this->payload([$this->sku(70020, 'MZ-W1', ['is_warranty' => 1, 'warranty_duration' => '6', 'tax' => 18])]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+
+        $partial = $this->sku(70020, 'MZ-W1');
+        unset($partial['is_warranty'], $partial['warranty_duration'], $partial['tax']);
+        $this->feed = $this->payload([$partial]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+
+        $product = DB::table('products')->where('id', 70020)->first();
+        $this->assertSame(6, (int) $product->warranty_months);
+        $this->assertEqualsWithDelta(18.0, (float) $product->tax, 0.001);
+
+        // Explicitly no warranty still clears it.
+        $this->feed = $this->payload([$this->sku(70020, 'MZ-W1', ['is_warranty' => 0])]);
+        $this->artisan('catalog:sync-b2b')->assertSuccessful();
+        $this->assertNull(DB::table('products')->where('id', 70020)->value('warranty_months'));
+    }
 }

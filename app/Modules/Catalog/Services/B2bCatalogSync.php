@@ -3,6 +3,7 @@
 namespace App\Modules\Catalog\Services;
 
 use App\Modules\Catalog\Support\PartNumber;
+use App\Modules\Catalog\Support\ProductDescription;
 use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -166,7 +167,7 @@ class B2bCatalogSync
         $thumb = self::httpUrl(data_get($item, 'thumb_img.file_name'));
         $mrp = $item['mrp'];
         $stockByCode = $this->stockByCode($item);
-        $brandId = $this->brandIdFor($name, $now);
+        $brandId = $this->brandIdFor($item, $name, $now);
         $photosJson = $photos === [] ? null : json_encode($photos, JSON_UNESCAPED_SLASHES);
         $tags = $this->tagsFor($category, $group);
         // MRP 0 or below is stored but never sold (no ₹0 checkout or invoice).
@@ -174,6 +175,8 @@ class B2bCatalogSync
         $warrantyMonths = self::warrantyMonths($item);
         $tax = self::taxValue($item);
         $zohoItemId = self::zohoItemId($item);
+        $description = ProductDescription::clean(is_string($item['description'] ?? null) ? $item['description'] : null);
+        $hsn = self::hsnCode($item);
 
         $existing = DB::table('product_variants')->where('part_no', $partNo)->first();
         if ($existing) {
@@ -189,12 +192,15 @@ class B2bCatalogSync
                 'photos' => $photosJson,
                 'tags' => $tags,
                 'published' => $sellable,
-                'warranty_months' => $warrantyMonths,
-                'tax' => $tax,
                 'zoho_item_id' => $zohoItemId,
                 'synced_at' => $now,
                 'updated_at' => $now,
-            ]);
+            ] + self::presentOnly([
+                // Absent or empty in the feed keeps what is stored.
+                'description' => $description,
+                'hsncode' => $hsn,
+            ]) + (self::hasWarranty($item) ? ['warranty_months' => $warrantyMonths] : [])
+              + (array_key_exists('tax', $item) ? ['tax' => $tax] : []));
 
             $this->syncWarehouses($variantId, $stockByCode, $mrp, $now);
 
@@ -206,7 +212,7 @@ class B2bCatalogSync
                 'mrp' => $mrp,
                 'current_stock' => array_sum($stockByCode),
                 'updated_at' => $now,
-            ]);
+            ] + self::presentOnly(['hsncode' => $hsn]));
 
             return 'updated';
         }
@@ -223,13 +229,13 @@ class B2bCatalogSync
         $productRow = [
             'name' => $name,
             'slug' => $slug,
-            'hsncode' => null,
+            'hsncode' => $hsn,
             'group_id' => $groupId,
             'category_id' => $categoryId,
             'brand_id' => $brandId,
             'thumbnail_img' => $thumb,
             'photos' => $photosJson,
-            'description' => $name,
+            'description' => $description ?? $name,
             'tags' => $tags,
             'published' => $sellable,
             'approved' => true,
@@ -272,7 +278,7 @@ class B2bCatalogSync
             'carton_price' => null,
             'current_stock' => array_sum($stockByCode),
             'min_qty' => 1,
-            'hsncode' => null,
+            'hsncode' => $hsn,
             'is_default' => true,
             'position' => 0,
             'created_at' => $now,
@@ -512,6 +518,32 @@ class B2bCatalogSync
     }
 
     /** @param  array<string, mixed>  $item */
+    public static function hsnCode(array $item): ?string
+    {
+        $hsn = $item['hsncode'] ?? null;
+        if (! is_string($hsn) && ! is_int($hsn)) {
+            return null;
+        }
+        $hsn = trim((string) $hsn);
+
+        return $hsn === '' ? null : $hsn;
+    }
+
+    /** @param array<string, mixed> $item */
+    private static function hasWarranty(array $item): bool
+    {
+        return array_key_exists('is_warranty', $item) || array_key_exists('warranty_duration', $item);
+    }
+
+    /**
+     * @param  array<string, mixed>  $values
+     * @return array<string, mixed>
+     */
+    private static function presentOnly(array $values): array
+    {
+        return array_filter($values, fn ($v): bool => $v !== null);
+    }
+
     public static function warrantyMonths(array $item): ?int
     {
         $months = $item['warranty_duration'] ?? null;
@@ -576,24 +608,61 @@ class B2bCatalogSync
         return implode(',', $slugs);
     }
 
-    private function brandIdFor(string $productName, DateTimeInterface $now): int
+    /**
+     * Brand comes from the feed's brand {id, name}. Matched by B2B id, then by
+     * slug (claiming an existing row); the feed name wins. The name-prefix guess
+     * is only a fallback for rows that arrive without a brand.
+     *
+     * @param  array<string, mixed>  $item
+     */
+    private function brandIdFor(array $item, string $productName, DateTimeInterface $now): int
     {
-        $name = $this->brandName($productName);
-        $slug = Str::slug($name);
+        $brand = (array) ($item['brand'] ?? []);
+        $b2bId = is_numeric($brand['id'] ?? null) ? (int) $brand['id'] : null;
+        $name = trim((string) ($brand['name'] ?? ''));
+        if ($b2bId === null || $name === '' || Str::slug($name) === '') {
+            return $this->brandBySlug($this->brandName($productName), null, $now);
+        }
 
-        if (isset($this->brands[$slug])) {
+        $key = 'b2b:'.$b2bId;
+        if (isset($this->brands[$key])) {
+            return $this->brands[$key];
+        }
+
+        $row = DB::table('brands')->where('b2b_id', $b2bId)->first(['id', 'name']);
+        if ($row !== null) {
+            if ($row->name !== $name) {
+                DB::table('brands')->where('id', $row->id)->update(['name' => $name, 'updated_at' => $now]);
+            }
+
+            return $this->brands[$key] = (int) $row->id;
+        }
+
+        return $this->brands[$key] = $this->brandBySlug($name, $b2bId, $now);
+    }
+
+    private function brandBySlug(string $name, ?int $b2bId, DateTimeInterface $now): int
+    {
+        $slug = Str::slug($name);
+        if ($b2bId === null && isset($this->brands[$slug])) {
             return $this->brands[$slug];
         }
 
-        $id = DB::table('brands')->where('slug', $slug)->value('id');
-        if ($id === null) {
-            $id = DB::table('brands')->insertGetId([
-                'name' => $name, 'slug' => $slug, 'logo' => null, 'is_active' => true,
+        $row = DB::table('brands')->where('slug', $slug)->first(['id', 'b2b_id']);
+        if ($row === null) {
+            $id = (int) DB::table('brands')->insertGetId([
+                'name' => $name, 'slug' => $slug, 'logo' => null, 'is_active' => true, 'b2b_id' => $b2bId,
                 'created_at' => $now, 'updated_at' => $now,
             ]);
+        } else {
+            $id = (int) $row->id;
+            // Claim a slug-matched row only if no other B2B brand owns it.
+            if ($b2bId !== null && $row->b2b_id === null) {
+                DB::table('brands')->where('id', $id)->update(['b2b_id' => $b2bId, 'name' => $name, 'updated_at' => $now]);
+            }
         }
 
-        return $this->brands[$slug] = (int) $id;
+        return $b2bId === null ? $this->brands[$slug] = $id : $id;
     }
 
     private function brandName(string $productName): string

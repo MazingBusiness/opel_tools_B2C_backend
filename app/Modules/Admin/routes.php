@@ -82,6 +82,7 @@ Route::prefix('admin/catalog')->middleware(['auth:sanctum', 'admin', 'admin.modu
 Route::prefix('admin/home')->middleware(['auth:sanctum', 'admin', 'admin.module:homepage'])->group(function (): void {
     Route::get('/', [AdminHomeController::class, 'show']);
     Route::put('/', [AdminHomeController::class, 'update']);
+    Route::get('/lookup', [AdminHomeController::class, 'lookup']);
 });
 
 // Sub-admin management: super admin only.

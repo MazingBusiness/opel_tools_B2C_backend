@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Modules\Admin\Models\Admin;
 use App\Modules\Auth\Models\User;
 use App\Modules\Fulfilment\Jobs\PushChallanItemToB2b;
+use App\Modules\Fulfilment\Jobs\PushPurchaseBagToB2b;
 use App\Modules\Fulfilment\Models\Challan;
 use App\Modules\Fulfilment\Models\Invoice;
 use App\Modules\Fulfilment\Models\SubOrder;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
@@ -526,6 +528,8 @@ class ShipmentTrackingTest extends TestCase
 
     public function test_unauthorised_tracking_is_logged_at_error_without_the_token(): void
     {
+        // Keep the allocation-time B2B purchase-bag push out of the error-log count.
+        Queue::fake([PushPurchaseBagToB2b::class]);
         Log::spy();
         $booked = $this->booked();
         $this->reply('/api/v1/packages/json/', [401, ['Error' => 'Unauthorized']]);
