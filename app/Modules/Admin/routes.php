@@ -65,6 +65,9 @@ Route::prefix('admin/seo')->middleware(['auth:sanctum', 'admin', 'admin.module:s
 
 // Admin Catalog v0: B2B base vs overrides. Saves are version-guarded (409 on conflict).
 Route::prefix('admin/catalog')->middleware(['auth:sanctum', 'admin', 'admin.module:catalog'])->group(function (): void {
+    Route::get('/products/export', [AdminCatalogController::class, 'exportProducts']);
+    Route::get('/products/export/options', [AdminCatalogController::class, 'exportOptions']);
+    Route::post('/products/import', [AdminCatalogController::class, 'importProducts']);
     Route::get('/{entity}', [AdminCatalogController::class, 'index'])
         ->whereIn('entity', ['groups', 'categories', 'products']);
     Route::get('/{entity}/{id}', [AdminCatalogController::class, 'show'])

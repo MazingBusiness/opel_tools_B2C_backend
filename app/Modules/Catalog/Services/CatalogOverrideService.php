@@ -219,9 +219,11 @@ class CatalogOverrideService
      * expected 0 = no override row yet → INSERT (unique fk rejects a concurrent create).
      * expected N → UPDATE … WHERE fk = ? AND version = N (0 rows → conflict).
      *
+     * Pass $bumpCache = false for batch writes and bump once after commit.
+     *
      * @param  array<string, mixed>  $values
      */
-    public function write(string $entity, int $id, int $expected, array $values, ?int $userId): bool
+    public function write(string $entity, int $id, int $expected, array $values, ?int $userId, bool $bumpCache = true): bool
     {
         $class = $this->config($entity)['override'];
         $fk = $class::foreignKeyName();
@@ -254,7 +256,9 @@ class CatalogOverrideService
         }
 
         // Clears the server-side catalog cache (hidden sets) and the SEO payload cache.
-        CatalogCache::bump();
+        if ($bumpCache) {
+            CatalogCache::bump();
+        }
 
         return true;
     }

@@ -4,20 +4,30 @@ namespace App\Modules\Admin\Http\Controllers;
 
 use App\Http\Controllers\Controller;
 use App\Modules\Admin\Http\Requests\AdminCatalogIndexRequest;
+use App\Modules\Admin\Http\Requests\AdminProductExportRequest;
+use App\Modules\Admin\Http\Requests\AdminProductImportRequest;
 use App\Modules\Admin\Http\Requests\ResetAdminCatalogRequest;
 use App\Modules\Admin\Http\Requests\UpdateAdminCatalogRequest;
+use App\Modules\Admin\Services\ImportConflictException;
+use App\Modules\Admin\Services\ProductExport;
+use App\Modules\Admin\Services\ProductVisibilityImport;
+use App\Modules\Catalog\Models\Brand;
 use App\Modules\Catalog\Models\Category;
 use App\Modules\Catalog\Models\CategoryGroup;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductVariant;
 use App\Modules\Catalog\Services\CatalogOverrideService;
+use App\Modules\Catalog\Services\CatalogSearch;
 use App\Modules\Catalog\Support\CatalogVisibility;
 use App\Modules\Catalog\Support\PartNumber;
+use App\Modules\Catalog\Support\ProductVisibility;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Validation\ValidationException;
+use OpenSpout\Common\Exception\OpenSpoutException as ReaderException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -32,6 +42,98 @@ class AdminCatalogController extends Controller
     {
         $f = $request->validated();
         $perPage = min(50, max(1, (int) ($f['per_page'] ?? 20)));
+        $query = $this->filteredQuery($entity, $f);
+
+        /** @var LengthAwarePaginator<int, Model> $page */
+        $page = $query->orderBy($query->qualifyColumn('id'))->paginate($perPage)->withQueryString();
+
+        return response()->json([
+            'ok' => true,
+            'data' => collect($page->items())->map(fn (Model $m): array => $this->row($entity, $m))->values(),
+            'meta' => [
+                'current_page' => $page->currentPage(),
+                'last_page' => $page->lastPage(),
+                'per_page' => $page->perPage(),
+                'total' => $page->total(),
+                'from' => $page->firstItem(),
+                'to' => $page->lastItem(),
+            ],
+        ]);
+    }
+
+    /** Products matching the same filters as the list, as .xlsx or .csv (one row per product). */
+    public function exportProducts(AdminProductExportRequest $request, ProductExport $export): BinaryFileResponse
+    {
+        $f = $request->validated();
+        $format = $f['format'] ?? 'xlsx';
+        $path = $export->write($this->filteredQuery('products', $f), $format);
+
+        return response()->download($path, 'opel-products-'.now()->format('Y-m-d').'.'.$format, [
+            'Content-Type' => $format === 'csv' ? 'text/csv; charset=UTF-8' : 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        ])->deleteFileAfterSend();
+    }
+
+    /**
+     * Visibility re-import of the export sheet. preview = dry run; apply = same
+     * file recomputed against the current DB and written in one transaction.
+     */
+    public function importProducts(AdminProductImportRequest $request, ProductVisibilityImport $import): JsonResponse
+    {
+        $file = $request->file('file');
+        $extension = strtolower($file->getClientOriginalExtension());
+
+        try {
+            $result = $import->plan($file->getRealPath(), $extension);
+        } catch (ReaderException) {
+            throw ValidationException::withMessages(['file' => 'Could not read this file. Upload the exported .xlsx or .csv.']);
+        }
+
+        $applied = false;
+        if ($request->validated('mode') === 'apply' && $result['plan'] !== []) {
+            try {
+                $import->apply($result['plan'], $request->user()?->id);
+            } catch (ImportConflictException) {
+                return response()->json([
+                    'message' => 'Some products changed while importing. Nothing was saved; preview again and re-apply.',
+                ], Response::HTTP_CONFLICT);
+            }
+            $applied = true;
+        }
+
+        return response()->json([
+            'ok' => true,
+            'applied' => $applied,
+            'summary' => $result['summary'],
+            'rows' => $result['rows'],
+            'truncated' => $result['truncated'],
+        ]);
+    }
+
+    /** Pick lists for the export modal: groups, categories (with parent) and brands. */
+    public function exportOptions(): JsonResponse
+    {
+        return response()->json([
+            'ok' => true,
+            'groups' => CategoryGroup::query()->orderBy('name')->get()
+                ->map(fn (CategoryGroup $g): array => ['id' => (int) $g->id, 'name' => $g->name])->values(),
+            'categories' => Category::query()->orderBy('name')->get()
+                ->map(fn (Category $c): array => [
+                    'id' => (int) $c->id,
+                    'name' => $c->name,
+                    'group_id' => (int) $c->category_group_id,
+                    'parent_id' => $c->parent_id === null ? null : (int) $c->parent_id,
+                ])->values(),
+            'brands' => Brand::query()->whereHas('products')->orderBy('name')->get(['id', 'name'])
+                ->map(fn (Brand $b): array => ['id' => (int) $b->id, 'name' => $b->name])->values(),
+        ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $f
+     * @return Builder<Model>
+     */
+    private function filteredQuery(string $entity, array $f): Builder
+    {
         $q = (string) ($f['q'] ?? '');
         $filter = $f['filter'] ?? null;
 
@@ -77,8 +179,31 @@ class AdminCatalogController extends Controller
                 $query->where('group_id', (int) $f['group_id']);
             }
             if (! empty($f['category_id'])) {
-                $query->where('category_id', (int) $f['category_id']);
+                $query->whereIn('category_id', $this->categoryWithDescendants((int) $f['category_id']));
             }
+            if (! empty($f['brand_id'])) {
+                $query->where('brand_id', (int) $f['brand_id']);
+            }
+            if (! empty($f['visibility'])) {
+                if ($f['visibility'] === 'not_visible') {
+                    $query->whereNotIn($query->qualifyColumn('id'), Product::query()->published()->select('products.id'));
+                } else {
+                    ProductVisibility::from($f['visibility'])->constrain($query);
+                }
+            }
+            $stockSql = 'exists (select 1 from product_variants where product_variants.product_id = products.id'
+                .' and product_variants.is_default = 1 and '.ProductVariant::effectiveStockSql().' > 0)';
+            match ($f['stock'] ?? null) {
+                'in' => $query->whereRaw($stockSql),
+                'out' => $query->whereRaw("not {$stockSql}"),
+                default => null,
+            };
+            $priceSql = 'coalesce('.CatalogSearch::defaultPriceSql().', 0)';
+            match ($f['price'] ?? null) {
+                'priced' => $query->whereRaw("{$priceSql} > 0"),
+                'unpriced' => $query->whereRaw("{$priceSql} <= 0"),
+                default => null,
+            };
         }
 
         $columns = array_keys(CatalogOverrideService::FIELDS[$entity]);
@@ -86,7 +211,10 @@ class AdminCatalogController extends Controller
             $query->whereHas('catalogOverride', fn (Builder $o) => $o->where('hidden', true));
         } elseif ($filter === 'no_image' && $entity === 'products') {
             $query->withoutUsableImage();
-        } elseif ($filter === 'overridden') {
+        }
+
+        $edits = $filter === 'overridden' ? 'edited' : ($f['edits'] ?? null);
+        if ($edits === 'edited' || $edits === 'unedited') {
             $anyNotNull = function (array $cols): \Closure {
                 return function (Builder $o) use ($cols): void {
                     $o->where(function (Builder $w) use ($cols): void {
@@ -96,29 +224,32 @@ class AdminCatalogController extends Controller
                     });
                 };
             };
-            $query->where(function (Builder $w) use ($anyNotNull, $columns, $entity): void {
+            $isEdited = function (Builder $w) use ($anyNotNull, $columns, $entity): void {
                 $w->whereHas('catalogOverride', $anyNotNull($columns));
                 if ($entity === 'products') {
                     $w->orWhereHas('variants.catalogOverride', $anyNotNull(array_keys(CatalogOverrideService::FIELDS['variants'])));
                 }
-            });
+            };
+            $edits === 'edited' ? $query->where($isEdited) : $query->whereNot($isEdited);
         }
 
-        /** @var LengthAwarePaginator<int, Model> $page */
-        $page = $query->orderBy($query->qualifyColumn('id'))->paginate($perPage)->withQueryString();
+        return $query;
+    }
 
-        return response()->json([
-            'ok' => true,
-            'data' => collect($page->items())->map(fn (Model $m): array => $this->row($entity, $m))->values(),
-            'meta' => [
-                'current_page' => $page->currentPage(),
-                'last_page' => $page->lastPage(),
-                'per_page' => $page->perPage(),
-                'total' => $page->total(),
-                'from' => $page->firstItem(),
-                'to' => $page->lastItem(),
-            ],
-        ]);
+    /** @return list<int> */
+    private function categoryWithDescendants(int $id): array
+    {
+        $ids = [$id];
+        $frontier = [$id];
+        while ($frontier !== []) {
+            $frontier = array_values(array_diff(
+                Category::query()->whereIn('parent_id', $frontier)->pluck('id')->map(fn ($v): int => (int) $v)->all(),
+                $ids,
+            ));
+            $ids = [...$ids, ...$frontier];
+        }
+
+        return $ids;
     }
 
     public function show(string $entity, int $id): JsonResponse

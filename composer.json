@@ -12,6 +12,7 @@
         "laravel/framework": "^13.17",
         "laravel/sanctum": "^4.0",
         "laravel/tinker": "^3.0",
+        "openspout/openspout": "^5.15",
         "symfony/html-sanitizer": "^7.3"
     },
     "require-dev": {
