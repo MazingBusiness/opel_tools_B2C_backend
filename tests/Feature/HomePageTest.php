@@ -228,6 +228,31 @@ class HomePageTest extends TestCase
         ], $ids);
     }
 
+    public function test_band_fill_puts_opel_from_shown_categories_before_other_opel(): void
+    {
+        $opel = Brand::factory()->create(['name' => 'OPEL', 'slug' => 'opel']);
+        $bosch = Brand::factory()->create(['name' => 'Bosch', 'slug' => 'bosch']);
+        $saw = Category::factory()->create(['name' => 'SAW', 'slug' => 'saw', 'category_group_id' => $this->power->id]);
+        $jigsaw = Category::factory()->create(['name' => 'JIGSAW', 'slug' => 'jigsaw', 'category_group_id' => $this->power->id, 'parent_id' => $saw->id]);
+
+        $opelGrinder = $this->priced('O-G', $this->grinder, $opel, 100);
+        $opelSaw = $this->priced('O-S', $saw, $opel, 900);
+        $opelJigsaw = $this->priced('O-J', $jigsaw, $opel, 500);
+        $boschSaw = $this->priced('B-S', $saw, $bosch, 50);
+        $boschGrinder = $this->priced('B-G', $this->grinder, $bosch, 10);
+        $opelSawOut = $this->priced('O-S-OUT', $saw, $opel, 1, 0);
+
+        $this->saveLayout([$this->band($this->power, ['categories' => [['id' => $saw->id]], 'product_limit' => 10])])->assertOk();
+
+        $ids = collect($this->getJson('/api/v1/home')->json('data.sections.0.products'))->pluck('id')->all();
+        $this->assertSame([
+            $opelJigsaw->id, $opelSaw->id,   // OPEL in shown category (incl. sub-category), cheapest first
+            $opelGrinder->id,                 // other OPEL
+            $boschGrinder->id, $boschSaw->id, // everything else by price
+            $opelSawOut->id,                  // out of stock still last
+        ], $ids);
+    }
+
     public function test_picked_brands_and_categories_lead_with_image_overrides_and_fall_back_to_auto(): void
     {
         $opel = Brand::factory()->create(['name' => 'OPEL', 'slug' => 'opel', 'logo' => 'https://cdn.example.com/opel.png']);

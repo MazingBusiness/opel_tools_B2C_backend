@@ -158,16 +158,23 @@ class HomePage
             return null;
         }
 
+        $facets = $this->search->facets($this->search->baseQuery(['cat_groups' => [$group->id]]));
+        $featured = $this->featuredCategories($group, (array) ($section['categories'] ?? []), $facets['categories'] ?? []);
+
         $limit = max(1, min(24, (int) ($section['product_limit'] ?? self::DEFAULT_PRODUCT_LIMIT)));
         $pinned = $this->pinnedProducts((array) ($section['pinned_part_nos'] ?? []))->take($limit);
-        $fill = $this->fillProducts($group, $limit - $pinned->count(), $pinned->pluck('id')->all());
+        $fill = $this->fillProducts(
+            $group,
+            $limit - $pinned->count(),
+            $pinned->pluck('id')->all(),
+            $this->withDescendants(array_column($featured, 'id')),
+        );
 
         $products = $pinned->concat($fill)->unique('id')->take($limit)->values();
         if ($products->isEmpty()) {
             return null;
         }
 
-        $facets = $this->search->facets($this->search->baseQuery(['cat_groups' => [$group->id]]));
         $groupProductsHref = '/products?group='.rawurlencode((string) $group->slug);
 
         return [
@@ -179,19 +186,21 @@ class HomePage
             'brands' => ($section['show_brands'] ?? true)
                 ? $this->brands((array) ($section['brands'] ?? []), $facets['brands'] ?? [], $groupProductsHref)
                 : [],
-            'featured_categories' => $this->featuredCategories($group, (array) ($section['categories'] ?? []), $facets['categories'] ?? []),
+            'featured_categories' => $featured,
             'products' => ProductListResource::collection($products)->resolve(),
         ];
     }
 
     /**
-     * Group products after pins, in the shared recommended order (in stock, OPEL,
-     * price low to high). Products with a zero or missing effective price are left out.
+     * Group products after pins: in stock first, then OPEL products from the band's
+     * shown categories, then the shared recommended order (OPEL, price low to high).
+     * Products with a zero or missing effective price are left out.
      *
      * @param  list<int>  $excludeIds
+     * @param  list<int>  $featuredCategoryIds  shown categories plus their sub-categories
      * @return Collection<int, Product>
      */
-    private function fillProducts(CategoryGroup $group, int $take, array $excludeIds): Collection
+    private function fillProducts(CategoryGroup $group, int $take, array $excludeIds, array $featuredCategoryIds): Collection
     {
         if ($take <= 0) {
             return collect();
@@ -202,6 +211,13 @@ class HomePage
             ->when($excludeIds !== [], fn ($q) => $q->whereNotIn('products.id', $excludeIds));
 
         $this->search->orderInStockFirst($query);
+        if ($featuredCategoryIds !== []) {
+            $marks = implode(',', array_fill(0, count($featuredCategoryIds), '?'));
+            $query->orderByRaw(
+                "case when products.category_id in ({$marks}) and products.brand_id = (select id from brands where slug = ? limit 1) then 0 else 1 end",
+                [...$featuredCategoryIds, CatalogSearch::PRIORITY_BRAND_SLUG],
+            );
+        }
         $this->search->orderRecommended($query);
 
         return collect($this->search->withListData($query)->limit($take)->get()->all());
@@ -334,6 +350,24 @@ class HomePage
             ])
             ->values()
             ->all();
+    }
+
+    /**
+     * @param  list<int>  $ids
+     * @return list<int>
+     */
+    private function withDescendants(array $ids): array
+    {
+        $frontier = $ids;
+        while ($frontier !== []) {
+            $frontier = array_values(array_diff(
+                Category::query()->whereIn('parent_id', $frontier)->pluck('id')->map(fn ($v): int => (int) $v)->all(),
+                $ids,
+            ));
+            $ids = [...$ids, ...$frontier];
+        }
+
+        return $ids;
     }
 
     /**
