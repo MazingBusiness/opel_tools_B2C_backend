@@ -23,6 +23,7 @@ class WishlistItemResource extends JsonResource
             && (bool) $product->approved;
 
         $variant = null;
+        $quote = null;
         $inStock = false;
         $variantsCount = 0;
 
@@ -33,6 +34,7 @@ class WishlistItemResource extends JsonResource
 
             $variantsCount = (int) ($product->variants_count ?? 0);
             $inStock = (bool) ($product->in_stock ?? false);
+            $quote = $variant?->priceQuote($product);
         }
 
         return [
@@ -67,6 +69,10 @@ class WishlistItemResource extends JsonResource
                 'list_price' => $variant?->list_price,
                 'mrp' => $variant?->mrp,
                 'comparison_price' => $variant?->comparisonPrice(),
+                'best_price' => $quote?->final,
+                'offer_discount' => $quote?->discount,
+                'offers' => $quote?->offersPayload() ?? [],
+                ...($quote?->displayPayload($variant?->comparisonPrice()) ?? ['compare_at' => null, 'savings' => null, 'discount_percent' => null]),
                 'current_stock' => $variant?->current_stock,
             ] : null,
         ];

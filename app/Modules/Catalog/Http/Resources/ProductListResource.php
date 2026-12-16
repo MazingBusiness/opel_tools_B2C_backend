@@ -17,6 +17,7 @@ class ProductListResource extends JsonResource
     public function toArray(Request $request): array
     {
         $variant = $this->defaultVariant;
+        $quote = $variant?->priceQuote($this->resource);
 
         return [
             'id' => $this->id,
@@ -38,6 +39,11 @@ class ProductListResource extends JsonResource
             'list_price' => $variant?->list_price,
             'mrp' => $variant?->mrp,
             'comparison_price' => $variant?->comparisonPrice(),
+            // Price after the best live offer; unit_price stays the pre-offer price.
+            'best_price' => $quote?->final,
+            'offer_discount' => $quote?->discount,
+            'offers' => $quote?->offersPayload() ?? [],
+            ...($quote?->displayPayload($variant?->comparisonPrice()) ?? ['compare_at' => null, 'savings' => null, 'discount_percent' => null]),
             'current_stock' => $variant?->current_stock,
             'matched_variant_id' => $this->matched_variant_id,
         ];

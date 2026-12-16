@@ -10,6 +10,7 @@ use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Support\CatalogCache;
 use App\Modules\Catalog\Support\CatalogSort;
 use App\Modules\Catalog\Support\CategoryImages;
+use App\Modules\Offer\Services\PriceService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -39,7 +40,7 @@ class CategoryPage
     public function resolve(string $slug, ?string $subSlug = null): ?array
     {
         $key = CatalogCache::key('category_page:'.sha1($slug.'/'.($subSlug ?? '')));
-        $cached = Cache::remember($key, self::TTL, fn () => $this->build($slug, $subSlug) ?? false);
+        $cached = Cache::remember($key, app(PriceService::class)->secondsUntilNextBoundary(self::TTL), fn () => $this->build($slug, $subSlug) ?? false);
 
         return is_array($cached) ? $cached : null;
     }

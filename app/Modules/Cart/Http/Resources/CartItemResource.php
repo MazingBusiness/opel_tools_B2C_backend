@@ -3,6 +3,7 @@
 namespace App\Modules\Cart\Http\Resources;
 
 use App\Modules\Catalog\Http\Resources\BrandResource;
+use App\Modules\Offer\Services\CartPricingService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -25,7 +26,10 @@ class CartItemResource extends JsonResource
             && $variant !== null;
 
         // Effective values (admin overrides merged on the model).
-        $unitPrice = $available ? $variant->effectiveUnitPrice() : 0.0;
+        $quote = $available ? $variant->priceQuote($product) : null;
+        // Cart breakdown (conditional offers, fallback); falls back to the listing quote if absent.
+        $line = $available ? (app(CartPricingService::class)->forRequest($request, collect([$this->resource]))['lines'][(int) $this->id] ?? null) : null;
+        $unitPrice = $line !== null ? (float) $line['unit_price'] : ($quote !== null ? (float) $quote->final : 0.0);
         $mrp = $available ? (float) ($variant->mrp ?? $variant->list_price ?? $variant->unit_price) : 0.0;
         $listPrice = $available ? (float) ($variant->list_price ?? $variant->unit_price) : 0.0;
         $stock = $available ? $variant->effectiveStock() : 0;
@@ -47,7 +51,8 @@ class CartItemResource extends JsonResource
             'in_stock' => $inStock,
             'min_qty' => $minQty,
             'max_qty' => $available ? min(99, max(0, $stock)) : 0,
-            'line_total' => round($unitPrice * $qtyClamped, 2),
+            'line_total' => $line !== null ? (float) $line['line_total'] : round($unitPrice * $qtyClamped, 2),
+            'pricing' => $line,
             'product' => $available ? [
                 'id' => $product->id,
                 'name' => $product->name,
@@ -65,6 +70,14 @@ class CartItemResource extends JsonResource
                 'list_price' => $listPrice,
                 'mrp' => $mrp,
                 'comparison_price' => $variant->comparisonPrice(),
+                'best_price' => $line !== null ? $line['unit_price'] : $quote?->final,
+                'offer_discount' => $line !== null ? $line['offer_discount'] : $quote?->discount,
+                'offers' => $line !== null
+                    ? ($line['offer'] === null ? [] : [['id' => $line['offer']['id'], 'name' => $line['offer']['name'], 'applied' => true]])
+                    : ($quote?->offersPayload() ?? []),
+                ...($line !== null
+                    ? ['compare_at' => $line['compare_at'], 'savings' => $line['savings'], 'discount_percent' => $line['discount_percent']]
+                    : ($quote?->displayPayload($variant->comparisonPrice()) ?? ['compare_at' => null, 'savings' => null, 'discount_percent' => null])),
                 'current_stock' => $stock,
                 'min_qty' => $minQty,
             ] : null,

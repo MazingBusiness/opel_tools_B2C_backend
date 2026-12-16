@@ -32,6 +32,7 @@ class OrderPlacementTest extends TestCase
         $res = $this->actingAs($user, 'sanctum')->postJson('/api/v1/orders', [
             'address_id' => $address->id,
             'payment_method' => 'cod',
+            'expected_subtotal' => $this->getJson('/api/v1/cart')->json('meta.subtotal'),
         ]);
 
         $res->assertCreated();
@@ -63,7 +64,7 @@ class OrderPlacementTest extends TestCase
         // A line already in the cart when stock ran out is refused at checkout.
         CartItem::query()->create(['user_id' => $user->id, 'product_id' => $product->id, 'variant_id' => $variant->id, 'qty' => 1]);
         $this->actingAs($user, 'sanctum')
-            ->postJson('/api/v1/orders', ['address_id' => $address->id, 'payment_method' => 'cod'])
+            ->postJson('/api/v1/orders', ['address_id' => $address->id, 'payment_method' => 'cod', 'expected_subtotal' => $this->getJson('/api/v1/cart')->json('meta.subtotal')])
             ->assertUnprocessable()
             ->assertJsonPath('message', 'Cart contains an out-of-stock item.');
         $this->assertSame(0, Order::query()->count());

@@ -302,7 +302,7 @@ class CatalogOverridesTest extends TestCase
 
         $this->shopper();
         $this->getJson('/api/v1/cart')->assertJsonPath('data.0.available', false);
-        $this->postJson('/api/v1/orders', ['address_id' => $this->address()->id, 'payment_method' => 'cod'])
+        $this->postJson('/api/v1/orders', ['address_id' => $this->address()->id, 'payment_method' => 'cod', 'expected_subtotal' => $this->getJson('/api/v1/cart')->json('meta.subtotal')])
             ->assertUnprocessable();
     }
 
@@ -370,7 +370,7 @@ class CatalogOverridesTest extends TestCase
         $this->save('variants', $this->variantId(), ['unit_price' => 700], $version)->assertOk();
 
         $this->shopper();
-        $order = $this->postJson('/api/v1/orders', ['address_id' => $this->address()->id, 'payment_method' => 'cod'])
+        $order = $this->postJson('/api/v1/orders', ['address_id' => $this->address()->id, 'payment_method' => 'cod', 'expected_subtotal' => $this->getJson('/api/v1/cart')->json('meta.subtotal')])
             ->assertCreated()->json('data');
         $line = OrderItem::query()->where('order_id', $order['db_id'])->firstOrFail();
         $this->assertSame('700.00', (string) $line->unit_price);
@@ -445,7 +445,7 @@ class CatalogOverridesTest extends TestCase
         $this->shopper();
         $this->getJson('/api/v1/cart')->assertOk()->assertJsonPath('data.0.available', false);
         $this->getJson('/api/v1/wishlist')->assertOk()->assertJsonPath('data.0.available', false);
-        $this->postJson('/api/v1/orders', ['address_id' => $this->address()->id, 'payment_method' => 'cod'])
+        $this->postJson('/api/v1/orders', ['address_id' => $this->address()->id, 'payment_method' => 'cod', 'expected_subtotal' => $this->getJson('/api/v1/cart')->json('meta.subtotal')])
             ->assertUnprocessable();
         $this->postJson('/api/v1/cart/items', ['product_id' => $this->product->id, 'qty' => 1])
             ->assertUnprocessable();
@@ -481,7 +481,7 @@ class CatalogOverridesTest extends TestCase
         $this->shopper();
         $this->postJson('/api/v1/cart/items', ['product_id' => $this->product->id, 'qty' => 1])->assertCreated();
 
-        return $this->postJson('/api/v1/orders', ['address_id' => $this->address()->id, 'payment_method' => 'cod'])
+        return $this->postJson('/api/v1/orders', ['address_id' => $this->address()->id, 'payment_method' => 'cod', 'expected_subtotal' => $this->getJson('/api/v1/cart')->json('meta.subtotal')])
             ->assertCreated()->json('data');
     }
 }

@@ -6,6 +6,9 @@ use App\Modules\Catalog\Models\Concerns\HasCatalogOverride;
 use App\Modules\Catalog\Models\Overrides\ProductVariantOverride;
 use App\Modules\Catalog\Support\CatalogPricing;
 use App\Modules\Catalog\Support\PartNumber;
+use App\Modules\Offer\Services\PriceQuote;
+use App\Modules\Offer\Services\PriceService;
+use App\Modules\Offer\Support\OfferSql;
 use Database\Factories\ProductVariantFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -60,10 +63,24 @@ class ProductVariant extends Model
         };
     }
 
-    /** Effective unit price used by storefront, cart and checkout. */
-    public function effectiveUnitPrice(): float
+    /** Price the customer pays: base price minus the best live offer (PriceService). */
+    public function effectiveUnitPrice(?Product $product = null): float
     {
-        return (float) $this->unit_price;
+        return (float) $this->priceQuote($product)->final;
+    }
+
+    /** Pass the parent product when it is already loaded to skip a query. */
+    public function priceQuote(?Product $product = null): PriceQuote
+    {
+        return app(PriceService::class)->quote($this, $product);
+    }
+
+    /** Selling price before offers: admin override, else B2B price with markup. */
+    public function baseUnitPrice(): ?string
+    {
+        $price = $this->unit_price;
+
+        return $price === null ? null : (string) $price;
     }
 
     /** Display-only comparison price from this variant's effective selling price / MRP. */
@@ -83,11 +100,19 @@ class ProductVariant extends Model
         return (int) $this->current_stock;
     }
 
-    /**
-     * SQL twin of the effective unit price for a product_variants row.
-     * Keep in sync with CatalogPricing (identity logic today).
-     */
+    /** SQL twin of effectiveUnitPrice(): base price minus the best live offer. */
     public static function effectivePriceSql(string $table = 'product_variants'): string
+    {
+        $base = self::basePriceSql($table);
+
+        // No live offers: skip the offer subquery entirely.
+        $scopes = app(PriceService::class)->liveScopes();
+
+        return $scopes === [] ? $base : OfferSql::finalPriceSql($base, $table, now(), $scopes);
+    }
+
+    /** SQL twin of baseUnitPrice(). Keep in sync with CatalogPricing. */
+    public static function basePriceSql(string $table = 'product_variants'): string
     {
         $raw = CatalogPricing::pricingLogicSql("{$table}.unit_price");
 

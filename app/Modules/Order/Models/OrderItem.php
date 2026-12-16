@@ -15,6 +15,10 @@ class OrderItem extends Model
         'title',
         'image_url',
         'unit_price',
+        'base_unit_price',
+        'offer_discount',
+        'offer_id',
+        'offer_name',
         'gst_rate',
         'hsn',
         'qty',
@@ -26,6 +30,9 @@ class OrderItem extends Model
     {
         return [
             'unit_price' => 'decimal:2',
+            'base_unit_price' => 'decimal:2',
+            'offer_discount' => 'decimal:2',
+            'offer_id' => 'integer',
             'gst_rate' => 'decimal:2',
             'line_total' => 'decimal:2',
             'qty' => 'integer',

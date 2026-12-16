@@ -4,6 +4,7 @@ use App\Modules\Admin\Http\Controllers\AdminAccountController;
 use App\Modules\Admin\Http\Controllers\AdminAuthController;
 use App\Modules\Admin\Http\Controllers\AdminCatalogController;
 use App\Modules\Admin\Http\Controllers\AdminHomeController;
+use App\Modules\Admin\Http\Controllers\AdminOfferController;
 use App\Modules\Admin\Http\Controllers\AdminOrderController;
 use App\Modules\Admin\Http\Controllers\AdminOrderShippingQuoteController;
 use App\Modules\Admin\Http\Controllers\AdminSeoController;
@@ -86,6 +87,21 @@ Route::prefix('admin/home')->middleware(['auth:sanctum', 'admin', 'admin.module:
     Route::get('/', [AdminHomeController::class, 'show']);
     Route::put('/', [AdminHomeController::class, 'update']);
     Route::get('/lookup', [AdminHomeController::class, 'lookup']);
+});
+
+// Admin Offers: whole-record saves, version-guarded (409); editing a live offer's pricing needs confirm_live.
+Route::prefix('admin/offers')->middleware(['auth:sanctum', 'admin', 'admin.module:offers'])->group(function (): void {
+    Route::get('/', [AdminOfferController::class, 'index']);
+    Route::post('/', [AdminOfferController::class, 'store']);
+    Route::get('/lookup', [AdminOfferController::class, 'lookup']);
+    Route::post('/preview', [AdminOfferController::class, 'preview']);
+    Route::get('/{id}', [AdminOfferController::class, 'show'])->whereNumber('id');
+    Route::put('/{id}', [AdminOfferController::class, 'update'])->whereNumber('id');
+    Route::post('/{id}/duplicate', [AdminOfferController::class, 'duplicate'])->whereNumber('id');
+    Route::post('/{id}/activate', [AdminOfferController::class, 'activate'])->whereNumber('id');
+    Route::post('/{id}/pause', [AdminOfferController::class, 'pause'])->whereNumber('id');
+    Route::post('/{id}/resume', [AdminOfferController::class, 'resume'])->whereNumber('id');
+    Route::post('/{id}/end', [AdminOfferController::class, 'end'])->whereNumber('id');
 });
 
 // Sub-admin management: super admin only.

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Modules\Address\Models\Address;
 use App\Modules\Cart\Models\CartItem;
 use App\Modules\Fulfilment\Support\TaxSnapshot;
+use App\Modules\Offer\Services\CartPricingService;
 use App\Modules\Order\Http\Requests\StoreOrderRequest;
 use App\Modules\Order\Http\Resources\OrderResource;
 use App\Modules\Order\Http\Resources\OrderTrackResource;
@@ -13,7 +14,7 @@ use App\Modules\Order\Models\Order;
 use App\Modules\Order\Services\ZohoPaymentService;
 use App\Modules\Order\Support\CustomerOrderTracking;
 use App\Modules\Order\Support\OrderTimeline;
-use App\Modules\Shipping\Models\Shipment;
+use App\Modules\Order\Support\PricesChanged;
 use App\Modules\Shipping\Services\PincodeServiceability;
 use App\Modules\Shipping\Support\Serviceability;
 use Illuminate\Http\JsonResponse;
@@ -115,7 +116,8 @@ class OrderController extends Controller
         }
 
         try {
-            $order = DB::transaction(function () use ($user, $address, $isCod, $check) {
+            $expected = $request->validated('expected_subtotal');
+            $order = DB::transaction(function () use ($user, $address, $isCod, $check, $expected) {
                 $cartItems = CartItem::query()
                     ->where('user_id', $user->id)
                     ->with(['product', 'variant'])
@@ -128,6 +130,8 @@ class OrderController extends Controller
 
                 $lines = [];
                 $subtotal = 0.0;
+                // Same pricing as the cart (conditional offers, B2B floor), computed once for the whole cart.
+                $pricing = app(CartPricingService::class)->price($cartItems, (int) $user->id);
                 $itemCount = 0;
 
                 foreach ($cartItems as $cartItem) {
@@ -142,8 +146,10 @@ class OrderController extends Controller
                     if ($qty < 1) {
                         throw new RuntimeException('Cart contains an out-of-stock item.');
                     }
-                    $unit = $variant->effectiveUnitPrice();
-                    $lineTotal = round($unit * $qty, 2);
+                    // Revalidated now: an offer that ended since the cart was shown is not honoured.
+                    $line = $pricing['lines'][(int) $cartItem->id];
+                    $unit = (float) $line['unit_price'];
+                    $lineTotal = (float) $line['line_total'];
                     $subtotal += $lineTotal;
                     $itemCount += $qty;
                     $lines[] = [
@@ -153,10 +159,18 @@ class OrderController extends Controller
                         'title' => (string) $product->name,
                         'image_url' => $variant->thumbnail_img ?: $product->thumbnail_img,
                         'unit_price' => $unit,
+                        'base_unit_price' => $line['base_price'],
+                        'offer_discount' => $line['offer_discount'],
+                        'offer_id' => $line['offer']['id'] ?? null,
+                        'offer_name' => $line['offer']['name'] ?? null,
                         ...TaxSnapshot::forProduct($product->id, $variant->id),
                         'qty' => $qty,
                         'line_total' => $lineTotal,
                     ];
+                }
+
+                if (abs(round($subtotal, 2) - round((float) $expected, 2)) >= 0.005) {
+                    throw new PricesChanged(round($subtotal, 2));
                 }
 
                 $shipping = ($subtotal >= self::FREE_SHIPPING_THRESHOLD || $subtotal <= 0)
@@ -230,6 +244,12 @@ class OrderController extends Controller
 
                 return $order->load('items');
             });
+        } catch (PricesChanged $e) {
+            return response()->json([
+                'message' => 'Prices in your cart have changed. Please review your cart and try again.',
+                'reason' => 'prices_changed',
+                'subtotal' => $e->subtotal,
+            ], 409);
         } catch (RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

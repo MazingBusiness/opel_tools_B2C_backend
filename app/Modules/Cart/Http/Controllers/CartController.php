@@ -9,6 +9,7 @@ use App\Modules\Cart\Http\Resources\CartItemResource;
 use App\Modules\Cart\Models\CartItem;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Models\ProductVariant;
+use App\Modules\Offer\Services\CartPricingService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -22,14 +23,14 @@ class CartController extends Controller
         $items = $this->cartQuery($request)->get();
 
         return CartItemResource::collection($items)
-            ->additional(['meta' => $this->totalsMeta($items)])
+            ->additional(['meta' => $this->totalsMeta($request, $items)])
             ->response();
     }
 
     public function count(Request $request): JsonResponse
     {
         $items = $this->cartQuery($request)->get();
-        $meta = $this->totalsMeta($items);
+        $meta = $this->totalsMeta($request, $items);
 
         return response()->json([
             'data' => [
@@ -84,7 +85,7 @@ class CartController extends Controller
 
         return (new CartItemResource($item))
             ->additional([
-                'meta' => array_merge($this->totalsMeta($items), [
+                'meta' => array_merge($this->totalsMeta($request, $items), [
                     'created' => $created,
                 ]),
             ])
@@ -115,7 +116,7 @@ class CartController extends Controller
         $items = $this->cartQuery($request)->get();
 
         return (new CartItemResource($item))
-            ->additional(['meta' => $this->totalsMeta($items)])
+            ->additional(['meta' => $this->totalsMeta($request, $items)])
             ->response();
     }
 
@@ -139,7 +140,7 @@ class CartController extends Controller
                 'id' => $itemId,
                 'removed' => $removed,
             ],
-            'meta' => $this->totalsMeta($items),
+            'meta' => $this->totalsMeta($request, $items),
         ]);
     }
 
@@ -153,7 +154,7 @@ class CartController extends Controller
             'data' => [
                 'cleared' => true,
             ],
-            'meta' => $this->totalsMeta(collect()),
+            'meta' => $this->totalsMeta($request, collect()),
         ]);
     }
 
@@ -251,12 +252,13 @@ class CartController extends Controller
      * @param  Collection<int, CartItem>  $items
      * @return array<string, float|int>
      */
-    private function totalsMeta($items): array
+    private function totalsMeta(Request $request, $items): array
     {
         $itemCount = 0;
         $lineCount = 0;
         $subtotal = 0.0;
         $originalTotal = 0.0;
+        $pricing = app(CartPricingService::class)->forRequest($request, $items);
 
         foreach ($items as $item) {
             $product = $item->product;
@@ -271,7 +273,9 @@ class CartController extends Controller
                 continue;
             }
 
-            $unit = $variant->effectiveUnitPrice();
+            // Same breakdown the line shows (conditional offers included).
+            $line = $pricing['lines'][(int) $item->id] ?? null;
+            $unit = $line !== null ? (float) $line['unit_price'] : $variant->effectiveUnitPrice($product);
             $comparison = $variant->comparisonPrice();
             $displayOriginal = $comparison !== null
                 ? (float) $comparison
@@ -279,7 +283,7 @@ class CartController extends Controller
 
             $lineCount++;
             $itemCount += $qty;
-            $subtotal += $unit * $qty;
+            $subtotal += $line !== null ? (float) $line['line_total'] : $unit * $qty;
             $originalTotal += $displayOriginal * $qty;
         }
 
@@ -288,6 +292,7 @@ class CartController extends Controller
             'line_count' => $lineCount,
             'subtotal' => round($subtotal, 2),
             'savings' => round(max(0, $originalTotal - $subtotal), 2),
+            'offer_hints' => $pricing['hints'],
             // Address / shipping / checkout left to FE static for now.
         ];
     }

@@ -21,6 +21,8 @@ class ProductDetailResource extends JsonResource
 
         return [
             'id' => $this->id,
+            // Server clock for offer countdowns; the storefront must not trust the device clock.
+            'server_now' => now()->toIso8601String(),
             'name' => $this->name,
             'slug' => $this->slug,
             'hsncode' => $this->hsncode,

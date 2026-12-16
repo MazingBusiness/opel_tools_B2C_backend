@@ -60,6 +60,8 @@ final class CatalogPricing
     /** SQL twin of pricingLogic() for a raw B2B price expression. */
     public static function pricingLogicSql(string $expression): string
     {
-        return "round({$expression} * 1.10, 2)";
+        // Integer-paise, same steps as pricingLogic(): round to paise, x 1.10, round half up.
+        // round($expression * 1.10, 2) rounds a float that can sit just under x.xx5 (e.g. 4069.95 -> 4476.94).
+        return "(round(round({$expression} * 100) * 1.10) / 100.0)";
     }
 }

@@ -17,5 +17,7 @@ final class AdminModules
 
     public const SEO = 'seo';
 
-    public const ALL = [self::ORDERS, self::FULFILMENT, self::USERS, self::CATALOG, self::HOMEPAGE, self::SEO];
+    public const OFFERS = 'offers';
+
+    public const ALL = [self::ORDERS, self::FULFILMENT, self::USERS, self::CATALOG, self::HOMEPAGE, self::SEO, self::OFFERS];
 }

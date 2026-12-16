@@ -12,6 +12,7 @@ use App\Modules\Catalog\Models\ProductVariant;
 use App\Modules\Catalog\Support\CatalogCache;
 use App\Modules\Catalog\Support\CatalogSort;
 use App\Modules\Catalog\Support\CategoryImages;
+use App\Modules\Offer\Services\PriceService;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
 
@@ -44,7 +45,7 @@ class HomePage
      */
     public function resolve(): array
     {
-        return Cache::remember(CatalogCache::key('home'), self::TTL, fn (): array => [
+        return Cache::remember(CatalogCache::key('home'), app(PriceService::class)->secondsUntilNextBoundary(self::TTL), fn (): array => [
             'sections' => $this->build($this->configuredSections()),
         ]);
     }

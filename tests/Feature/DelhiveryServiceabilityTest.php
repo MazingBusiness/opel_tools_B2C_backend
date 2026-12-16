@@ -169,7 +169,7 @@ class DelhiveryServiceabilityTest extends TestCase
 
     private function placeOrder(User $user, Address $address, string $method)
     {
-        return $this->actingAs($user, 'sanctum')->postJson('/api/v1/orders', ['address_id' => $address->id, 'payment_method' => $method]);
+        return $this->actingAs($user, 'sanctum')->postJson('/api/v1/orders', ['address_id' => $address->id, 'payment_method' => $method, 'expected_subtotal' => $this->actingAs($user, 'sanctum')->getJson('/api/v1/cart')->json('meta.subtotal')]);
     }
 
     public function test_order_to_unserviceable_pincode_is_rejected(): void

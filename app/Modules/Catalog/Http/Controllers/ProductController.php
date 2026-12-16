@@ -9,6 +9,8 @@ use App\Modules\Catalog\Http\Resources\ProductListResource;
 use App\Modules\Catalog\Models\Product;
 use App\Modules\Catalog\Services\CatalogSearch;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\Response;
 
 class ProductController extends Controller
 {
@@ -21,7 +23,7 @@ class ProductController extends Controller
             ->response();
     }
 
-    public function show(Product $product): ProductDetailResource
+    public function show(Request $request, Product $product): Response
     {
         $product->load([
             'brand',
@@ -31,6 +33,12 @@ class ProductController extends Controller
             'taxes.taxRate',
         ]);
 
-        return new ProductDetailResource($product);
+        $response = (new ProductDetailResource($product))->response()->header('Vary', 'Authorization');
+        // A signed-in shopper's conditional_offers can include new-customer offers: never store that response.
+        if ($request->user('sanctum') !== null) {
+            $response->header('Cache-Control', 'private, no-store');
+        }
+
+        return $response;
     }
 }
